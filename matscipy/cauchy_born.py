@@ -315,8 +315,6 @@ class CubicCauchyBorn:
             # square root matrix to get U
             U = sqrtm(Usqr)
 
-            # this is just the symmetric stretch tensor, exactly what we need.
-            x = U
 
             initial_shift = np.zeros([3])
             relaxed_shift = np.zeros([3])
@@ -324,9 +322,8 @@ class CubicCauchyBorn:
             # build cell
             unitcell_copy = unitcell.copy()
             unitcell_copy.calc = self.calc
-            cell = unitcell_copy.get_cell()
-            cell_rescale = np.transpose(x[:, :] @ cell)
-            unitcell_copy.set_cell(cell_rescale, scale_atoms=True)
+            # ASE stores the lattice vectors as rows.
+            unitcell_copy.set_cell(unitcell_copy.cell.array @ U.T, scale_atoms=True)
             initial_shift[:] = unitcell_copy.get_positions(
             )[1] - unitcell_copy.get_positions()[0]
 
@@ -1377,17 +1374,14 @@ class CubicCauchyBorn:
         # square root matrix
         U = sqrtm(Usqr)
 
-        # this is just the symmetric stretch tensor, exactly what we need.
-        x = U
         initial_shift = np.zeros([3])
         relaxed_shift = np.zeros([3])
 
         # build cell
         unitcell_copy = unitcell.copy()
         unitcell_copy.calc = self.calc
-        cell = unitcell_copy.get_cell()
-        cell_rescale = np.transpose(x[:, :] @ cell)
-        unitcell_copy.set_cell(cell_rescale, scale_atoms=True)
+        # ASE stores the lattice vectors as rows.
+        unitcell_copy.set_cell(unitcell_copy.cell.array @ U.T, scale_atoms=True)
         initial_shift[:] = unitcell_copy.get_positions()[1] - \
             unitcell_copy.get_positions()[0]
         # relax cell
