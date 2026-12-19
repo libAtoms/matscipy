@@ -4,6 +4,18 @@ Change log
 Unreleased
 ----------
 
+- ENH: `CubicCrystalCrack.emission_systems` and `CubicCrystalCrack.k1e_emission` find the
+  slip systems that can emit a dislocation from a mode I crack tip, and the angles theta and
+  phi that `k1e_iso` and `k1e_aniso` take, from the crack orientation. Both angles are signed,
+  and theta covers the upper and lower half-lines of each slip plane. In an anisotropic
+  crystal, theta and -theta, or phi and -phi, give different K1e. The burgers vectors carry
+  the slip sense, so in fcc only leading Shockley partials are emitted
+  (`fcc_leading_partials`, `fcc_slip_systems`). Other crystal structures can pass their own
+  `(plane_normal, burgers)` slip systems. `k1e_emission` returns all systems sorted by K1e.
+  For the Andric & Curtin (2017) orientation, X = [-1-12], Y = [111], Z = [-110], it finds
+  theta = 70.53 deg and phi = 0. The elastic factor o(theta, phi) then reproduces their
+  Table 4 to within 0.3% for 15 of 17 materials; the other two (Cr50, Cr90) do not reproduce
+  the tabulated value, for a reason we have not established.
 - BUG: `BroydenCorrector.refresh` with no B yet and a sparse surrogate Jacobian stored the bare
   sparse matrix, which the bordered solves cannot use; it now starts a `LowRankJacobian` with
   the corrector's new `max_rank` (`trace_s_curve` passes `TraceSettings.max_rank`). A refresh

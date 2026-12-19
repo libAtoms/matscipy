@@ -118,6 +118,54 @@ def barnett_lothe_L(C, n_omega=64):
     return L / n_omega
 
 
+def fcc_leading_partials(plane_normal):
+    """
+    Burgers vectors of the leading Shockley partials on an fcc {111} plane.
+
+    The block on the +n side of the plane slips by b relative to the block on
+    the -n side. The leading partial moves the layer just above the plane onto
+    the stacking position of the layer just below the plane, giving an
+    intrinsic stacking fault rather than AA stacking. For
+    n = (h, k, l), with h, k, l = +-1, these vectors are
+
+        b_j = n - 3 n_j e_j,    j = 1, 2, 3,
+
+    in units of a/6. For the opposite slip sense (the -n block slipping
+    relative to the +n block) the leading partials are -b_j.
+
+    Parameters
+    ----------
+    plane_normal : array_like
+        Miller indices of the {111} plane, each component +-1.
+
+    Returns
+    -------
+    burgers : array of int, shape (3, 3)
+        One leading partial per row, in units of a/6.
+    """
+    n = np.asarray(plane_normal)
+    if n.shape != (3,) or not np.all(np.abs(n) == 1):
+        raise ValueError(f'plane_normal must be a {{111}} normal with components +-1, '
+                         f'got {plane_normal}')
+    n = n.astype(int)
+    return np.array([n - 3 * n[j] * np.eye(3, dtype=int)[j] for j in range(3)])
+
+
+def fcc_slip_systems():
+    """
+    The four fcc {111} slip planes with their leading Shockley partials, in
+    the form expected by :meth:`CubicCrystalCrack.emission_systems`.
+
+    Returns
+    -------
+    slip_systems : list of (plane_normal, burgers) tuples
+        `burgers` holds the leading partials (units of a/6) for slip of the
+        block on the +plane_normal side, see :func:`fcc_leading_partials`.
+    """
+    return [(np.array(n), fcc_leading_partials(n))
+            for n in ((1, 1, 1), (-1, 1, 1), (1, -1, 1), (1, 1, -1))]
+
+
 class RectilinearAnisotropicCrack:
     """
     Near field solution for a crack in a rectilinear anisotropic elastic medium.
@@ -699,6 +747,134 @@ class CubicCrystalCrack:
         See :meth:`RectilinearAnisotropicCrack.k1e_aniso`.
         """
         return self.crack.k1e_aniso(max_gamma, phi, theta)
+
+    def emission_systems(self, slip_systems='fcc', tol=1e-6):
+        """
+        Find the slip systems that can emit a dislocation from the crack tip
+        under mode I loading, and the angles theta and phi used by
+        :meth:`k1e_iso` and :meth:`k1e_aniso`.
+
+        A slip plane can emit only if it contains the crack front. The crack
+        plane itself is excluded, since mode I loading puts no shear on it.
+        The trace of each slip plane gives two half-lines that start at the
+        crack tip: one into the upper half (0 < theta < pi) and one into the
+        lower half (-pi < theta < 0). On each half-line, mode I loading makes
+        the block on the crack-flank side slide outward along the trace,
+        away from the tip. The trace direction is t and the crack front is
+        z. A Burgers vector b, given for the slip of that block, can be
+        emitted if b.t > 0. Then
+
+            theta = atan2(t.y, t.x),    phi = atan2(b.z, b.t),
+
+        in the crack frame x (`third_dir`, the propagation direction),
+        y (`crack_surface`), z (`crack_front`). Both angles are signed. In an
+        anisotropic crystal, theta and -theta, or phi and -phi, give
+        different results.
+
+        Parameters
+        ----------
+        slip_systems : 'fcc' or sequence of (plane_normal, burgers)
+            'fcc' (default) uses the {111} planes with their leading
+            Shockley partials, see :func:`fcc_slip_systems`. Otherwise,
+            give for each plane its normal and an (N, 3) array of Burgers
+            vectors for slip of the block on the +plane_normal side. The
+            opposite slip sense is handled automatically. Give each plane
+            only once; for a dislocation that may glide either way, such as
+            a perfect dislocation, include both b and -b. Vectors are in the
+            cubic crystal axes, like `crack_surface` and `crack_front`.
+        tol : float
+            Tolerance for a plane to contain the crack front, as |n.z| with
+            unit vectors, and for b.t > 0.
+
+        Returns
+        -------
+        systems : list of dict
+            One entry per emission system, with the keys 'plane' (normal, as
+            given), 'burgers' (as given, with the sign for the emitting
+            slip sense), 'side' ('upper' or 'lower'), 'theta' and 'phi' (in
+            radians). The list is empty if no slip plane contains the crack
+            front.
+        """
+        if isinstance(slip_systems, str):
+            if slip_systems.lower() != 'fcc':
+                raise ValueError(f"Unknown slip_systems '{slip_systems}'; use 'fcc' or "
+                                 "give a sequence of (plane_normal, burgers)")
+            slip_systems = fcc_slip_systems()
+
+        x, y, z = self.third_dir, self.crack_surface, self.crack_front
+        systems = []
+        for plane, burgers in slip_systems:
+            plane = np.asarray(plane)
+            burgers = np.atleast_2d(burgers)
+            n = plane / np.linalg.norm(plane)
+            if abs(np.dot(n, z)) > tol or np.linalg.norm(np.cross(n, y)) < tol:
+                continue  # does not contain the crack front, or is the crack plane
+
+            # trace of the slip plane, pointing into the upper half
+            t_upper = np.cross(z, n)
+            t_upper /= np.linalg.norm(t_upper)
+            if np.dot(t_upper, y) < 0:
+                t_upper = -t_upper
+            # the crack-flank side of the plane is z x t_upper for both half-lines
+            sense = np.sign(np.dot(np.cross(z, t_upper), n))
+
+            for side, t in (('upper', t_upper), ('lower', -t_upper)):
+                theta = np.arctan2(np.dot(t, y), np.dot(t, x))
+                for b in sense * burgers:
+                    bt = np.dot(b, t)
+                    if bt > tol * np.linalg.norm(b):
+                        systems.append({'plane': plane, 'burgers': b, 'side': side,
+                                        'theta': theta,
+                                        'phi': np.arctan2(np.dot(b, z), bt)})
+        return systems
+
+    def k1e_emission(self, max_gamma, slip_systems='fcc', method='aniso', nu=None,
+                     tol=1e-6):
+        """
+        Critical mode I stress intensity for dislocation emission from every
+        slip system that can emit, with theta and phi found automatically by
+        :meth:`emission_systems`. The result is in the same units as
+        :meth:`k1g`.
+
+        Parameters
+        ----------
+        max_gamma : float
+            Critical energy release rate for emission, in the same units as
+            the surface energy passed to :meth:`k1g`: the unstable stacking
+            fault energy for Rice's criterion, or
+            ``self.crack.g1e_fcc(surface_energy, gamma_usf)`` for the
+            Andric-Curtin criterion in fcc metals.
+        slip_systems : 'fcc' or sequence of (plane_normal, burgers)
+            See :meth:`emission_systems`.
+        method : 'aniso' or 'iso'
+            Beltz-Rice anisotropic (:meth:`k1e_aniso`, default) or Rice's
+            isotropic (:meth:`k1e_iso`) criterion.
+        nu : float, optional
+            Poisson ratio, used only when method is 'iso'.
+        tol : float
+            See :meth:`emission_systems`.
+
+        Returns
+        -------
+        systems : list of dict
+            The entries of :meth:`emission_systems`, each with an added key
+            'k1e', sorted with the lowest K1e first. The first entry is the
+            predicted emission system.
+        """
+        if method not in ('aniso', 'iso'):
+            raise ValueError(f"method must be 'aniso' or 'iso', not {method!r}")
+        systems = self.emission_systems(slip_systems, tol=tol)
+        if not systems:
+            raise ValueError('No slip plane contains the crack front '
+                             f'{self.crack_front}, so no dislocation can be emitted')
+        for s in systems:
+            if method == 'aniso':
+                # emission on a lower half-line (theta < 0) gives a negative
+                # resolved shear factor, and so a negative k1e_aniso
+                s['k1e'] = abs(self.k1e_aniso(max_gamma, s['phi'], s['theta']))
+            else:
+                s['k1e'] = self.k1e_iso(max_gamma, s['phi'], s['theta'], nu=nu)
+        return sorted(systems, key=lambda s: s['k1e'])
 
     def k1gsqG(self):
         return self.crack.k1gsqG()
