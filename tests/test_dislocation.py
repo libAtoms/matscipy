@@ -21,7 +21,7 @@
 #
 import os
 import unittest
-from matscipy.neighbours import coordination
+from matscipy.neighbours import coordination, neighbour_list
 import matscipytest
 import pytest
 import sys
@@ -649,6 +649,12 @@ test_props = {
     }
 }
 
+test_calculators = {
+    "diamond" : lambda: Manybody(**StillingerWeber(Holland_Marder_PRL_80_746_Si)),
+    "fcc" : lambda: EAM(test_dir + os.sep + "FeCuNi.eam.alloy"),
+    "bcc" : lambda: EAM(test_dir + os.sep + "w_eam4.fs")
+}
+
 class BaseTestCubicCrystalDislocation(matscipytest.MatSciPyTestFixture):
 
     has_atomman = "atomman" in sys.modules
@@ -1014,12 +1020,58 @@ class BaseTestCubicCrystalDislocationQuadrupole(matscipytest.MatSciPyTestFixture
             bulk, ini_quad = d.build_quadrupole(glide_separation=4,
                                             verbose=False)
             
+            # Glide images share the cell of the initial image
             bulk, fin_quad = d.build_quadrupole(glide_separation=4,
                                             left_offset=np.array([d.glide_distance, 0, 0]),
+                                            plastic_distortion=ini_quad.info["plastic_distortion"],
                                             verbose=False)
             
             self.assertAtomsAlmostEqual(configs[0], ini_quad)
             self.assertAtomsAlmostEqual(configs[1], fin_quad)
+            np.testing.assert_array_almost_equal(configs[0].cell, configs[1].cell)
+
+    def test_quadrupole_bulk_is_perfect_crystal(self, disloc, subtests):
+        '''
+        The bulk cell of build_quadrupole is a lattice cell for any glide_separation,
+        and both cells are right-handed
+        '''
+        self.set_up_cls(disloc)
+        d = sd.Quadrupole(self.test_cls, self.alat, self.C11, self.C12, self.C44, symbol=self.symbol)
+
+        bond = np.min(neighbour_list("d", d.unit_cell, self.alat))
+
+        for glide_separation in range(3, 9):
+            with subtests.test(glide_separation=glide_separation):
+                bulk, quad = d.build_quadrupole(glide_separation=glide_separation, verbose=False)
+                assert np.min(neighbour_list("d", bulk, self.alat)) == pytest.approx(bond)
+                assert np.linalg.det(bulk.cell) > 0
+                assert np.linalg.det(quad.cell) > 0
+
+    def test_quadrupole_plastic_distortion(self, disloc):
+        '''
+        Tilting the cell by the plastic distortion of the dipoles removes the
+        shear stress from their slip. Stress is linear in the distortion; the
+        remainder, from the nonlinear core field, decays with the cell area.
+        '''
+        self.set_up_cls(disloc)
+        d = sd.Quadrupole(self.test_cls, self.alat, self.C11, self.C12, self.C44, symbol=self.symbol)
+
+        bulk, quad = d.build_quadrupole(glide_separation=10, verbose=False)
+        _, untilted = d.build_quadrupole(glide_separation=10, verbose=False,
+                                         plastic_distortion=np.zeros((3, 3)))
+
+        beta = quad.info["plastic_distortion"]
+        direction = (beta + beta.T) / (2 * np.linalg.norm(beta))
+
+        bulk.calc = test_calculators[self.structure.lower()]()
+        bulk_stress = bulk.get_stress(voigt=False)
+
+        slip_stress = []
+        for atoms in (untilted, quad):
+            atoms.calc = test_calculators[self.structure.lower()]()
+            slip_stress.append(np.sum((atoms.get_stress(voigt=False) - bulk_stress) * direction))
+
+        assert abs(slip_stress[1]) < 0.3 * abs(slip_stress[0])
 
     def test_quad_kink_round_trip(self, disloc, subtests):
         self.set_up_cls(disloc)
@@ -1113,6 +1165,27 @@ class TestCubicCrystalDissociatedDislocationQuadrupole(BaseTestCubicCrystalDislo
 
 
 
+
+
+@pytest.mark.parametrize("disloc", [sd.FCCScrew110Dislocation, sd.FCCEdge110Dislocation])
+def test_quadrupole_survives_relaxation(disloc):
+    '''
+    Fixed-cell relaxation keeps both dislocations of the quadrupole. Without a
+    periodic displacement field and the cell tilt, they glide into each other
+    and annihilate, leaving a perfect crystal.
+    '''
+    from ase.optimize import LBFGS
+
+    props = test_props["fcc"]
+    d = sd.Quadrupole(disloc, *props["props"], symbol=props["symbol"])
+    bulk, quad = d.build_quadrupole(glide_separation=6, verbose=False)
+
+    bulk.calc = test_calculators["fcc"]()
+    quad.calc = test_calculators["fcc"]()
+    LBFGS(quad, logfile=None).run(fmax=0.01, steps=1000)
+
+    excess = quad.get_potential_energy() - bulk.get_potential_energy()
+    assert excess / quad.cell[2, 2] > 0.05
 
 
 if __name__ == '__main__':

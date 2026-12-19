@@ -4256,7 +4256,7 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
 
 
     def build_quadrupole(self, glide_separation=4, partial_distance=0, extension=0, verbose='periodic',
-                         left_offset=None, right_offset=None, **kwargs):
+                         left_offset=None, right_offset=None, plastic_distortion=None, **kwargs):
         """
         Build periodic quadrupole cell
 
@@ -4279,7 +4279,21 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
         left_offset, right_offset: np.array
             Translational offset (in Angstrom) for the left and right dislocation cores
             (i.e. for the +b and -b cores)
+        plastic_distortion: np.array of shape (3, 3) or None
+            Homogeneous plastic distortion beta of the dislocation dipoles. The
+            dislocated structure and its cell are mapped by (I + beta), so that the
+            cell accommodates the slip of the dipoles (Cai et al., Philos. Mag. 83,
+            539 (2003)). None (default) computes beta from the core positions and
+            Burgers vectors of this structure. Pass the beta of another structure
+            to build a set of structures in the same cell (e.g. NEB images), or
+            np.zeros((3, 3)) to keep the cell of the bulk.
 
+        Returns
+        -------
+        bulk, disloc: ase.Atoms
+            Perfect bulk crystal and dislocation quadrupole. The displacement
+            field is periodic in the cell of disloc, which is the cell of bulk
+            mapped by (I + beta); beta is stored in disloc.info["plastic_distortion"].
         """
 
         if left_offset is None:
@@ -4323,15 +4337,16 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
 
         # New cell based on old cell vectors
         # Rhomboid shape enclosing both cores, + any stacking fault
+        # cell[1] +- 0.5 * cell[0] is only a lattice vector if xreps is even.
+        # Otherwise, shear the rhomboid by half a unit cell vector,
+        # so that both in-plane vectors are lattice vectors
+        half_shift = 0.5 * self.unit_cell.cell[0, :] if xreps % 2 else np.zeros(3)
+        # Ordered such that the cell is right-handed
         new_cell = np.array([
-            cell[1, :] + 0.5 * cell[0, :],
-            -cell[1, :] + 0.5 *  cell[0, :],
+            -cell[1, :] + 0.5 * cell[0, :] + half_shift,
+            cell[1, :] + 0.5 * cell[0, :] - half_shift,
             cell[2, :]
         ])
-
-        if self.crystalstructure == "bcc" and np.floor(glide_separation).astype(int) % 3 == 1:
-            new_cell[0, 0] -= self.glide_distance * 3/2
-            new_cell[1, 0] += self.glide_distance * 3/2
 
         quad_bulk.set_cell(new_cell)
         quad_bulk.wrap()
@@ -4368,14 +4383,6 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
         quad_bulk.set_positions(pos)
         quad_bulk.wrap()
         pos = quad_bulk.get_positions()
-
-        # Apply disloc displacements to quad_disloc
-        disps = self.periodic_displacements(pos, new_cell[0, :], new_cell[1, :], core_positions,
-                                            verbose=verbose, **kwargs)
-
-        pos += disps
-        quad_disloc.set_positions(pos)
-        quad_disloc.wrap()
 
         if partial_distance > 0 and isinstance(self.right_dislocation, CubicCrystalDissociatedDislocation):
             # Dissociated dislocation quadrupole
@@ -4416,9 +4423,60 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
             quad_disloc.info["dislocation_types"] = [self.left_dislocation.name, self.right_dislocation.name]
             quad_disloc.info["dislocation_classes"] = [str(self.left_dislocation.__class__), str(self.right_dislocation.__class__)]
 
+        # Apply disloc displacements to quad_disloc
+        # The image sum of the dipoles is conditionally convergent, leaving a spurious term
+        # linear in position, so that u(r + a) != u(r) (Cai et al., Philos. Mag. 83, 539 (2003)).
+        # Measure the jump of the field across the cell on a subset of atoms, in the same
+        # sum as the displacements themselves, and remove the linear term
+        natoms = len(pos)
+        sample_idx = np.unique(np.linspace(0, natoms - 1, min(natoms, 64)).astype(int))
+        sample = pos[sample_idx]
+        nsample = len(sample)
+        points = np.concatenate([pos, sample + new_cell[0, :], sample + new_cell[1, :]])
+        all_disps = self.periodic_displacements(points, new_cell[0, :], new_cell[1, :], core_positions,
+                                                verbose=verbose, **kwargs)
+        disps = all_disps[:natoms]
+        sample_disps = disps[sample_idx]
+        jumps = np.array([
+            np.median(all_disps[natoms:natoms + nsample] - sample_disps, axis=0),
+            np.median(all_disps[natoms + nsample:] - sample_disps, axis=0)
+        ])
+        gradient = np.linalg.solve(new_cell[:2, :2], jumps).T
+        disps -= (pos[:, :2] - 0.5 * lens[:2]) @ gradient.T
 
+        # The slip of the dipoles shears the crystal by the plastic distortion beta
+        # Map the dislocated structure and its cell by (I + beta), so the cell is stress-free
+        if plastic_distortion is None:
+            plastic_distortion = self._quadrupole_plastic_distortion(quad_disloc.info["core_positions"],
+                                                                     quad_disloc.info["burgers_vectors"],
+                                                                     new_cell)
+        plastic_distortion = np.array(plastic_distortion, dtype=float)
+        distortion = np.eye(3) + plastic_distortion
+
+        pos = (pos + disps) @ distortion.T
+        quad_disloc.set_cell(new_cell @ distortion.T, scale_atoms=False)
+        quad_disloc.set_positions(pos)
+        quad_disloc.wrap()
+        quad_disloc.info["plastic_distortion"] = plastic_distortion
 
         return quad_bulk, quad_disloc
+
+    def _quadrupole_plastic_distortion(self, core_positions, burgers_vectors, cell):
+        """
+        Plastic distortion of a periodic array of dislocation dipoles,
+        beta = sum_i b_i (x) (xi x r_i) / A, with xi the line direction (z),
+        r_i and b_i the core positions and Burgers vectors (summing to zero),
+        and A the area of the cell normal to the line.
+        """
+        axes = np.array(self.axes, dtype=float)
+        axes /= np.linalg.norm(axes, axis=1)[:, np.newaxis]
+        burgers = np.array(burgers_vectors, dtype=float) @ axes.T
+        cores = np.array(core_positions, dtype=float)
+        area = abs(np.linalg.det(np.array(cell)[:2, :2]))
+        normals = np.zeros_like(cores)
+        normals[:, 0] = -cores[:, 1]
+        normals[:, 1] = cores[:, 0]
+        return burgers.T @ normals / area
 
     def build_glide_quadrupoles(self, nims, invert_direction=False, glide_left=True, glide_right=True,
                                 left_offset=None, right_offset=None, *args, **kwargs):
@@ -4439,6 +4497,8 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
             are allowed to glide
         *args, **kwargs
             Fed to self.build_quadrupole()
+            Unless plastic_distortion is given, all images use the
+            plastic distortion of the first image, so share its cell
 
         """
 
@@ -4466,12 +4526,15 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
             left_offset += _loff
             right_offset += _roff
 
-            images.append(self.build_quadrupole(
+            image = self.build_quadrupole(
                 left_offset=left_offset,
                 right_offset=right_offset,
                 *args,
                 **kwargs
-            )[1])
+            )[1]
+            # Keep the cell of the first image for the whole path
+            kwargs["plastic_distortion"] = image.info["plastic_distortion"]
+            images.append(image)
         return images
 
     def _get_kink_quad_mask(self, ref_bulk, direction, precision=3):
@@ -4586,6 +4649,8 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
             ref_bulk, glide_structs[i] = self.build_quadrupole(*args,
                                                           left_offset=off, right_offset=off,
                                                           **kwargs)
+            # All glide structures share the cell of the first
+            kwargs["plastic_distortion"] = glide_structs[i].info["plastic_distortion"]
         return ref_bulk, glide_structs, struct_map
 
     def build_kink_quadrupole_from_glide_structs(self, ref_bulk, glide_structs, kink_map, struct_map, smooth_width=None, layer_decimal_precision=3):
@@ -4636,7 +4701,8 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
 
         for i in range(N):
             smoothed_kink_structs.append(
-                self._smooth_kink_displacements(kink_structs[i], kink_structs[(i+1) % N], ref_bulk, smooth_width, ref_bulk.cell[:, :])
+                self._smooth_kink_displacements(kink_structs[i], kink_structs[(i+1) % N], ref_bulk, smooth_width,
+                                                kink_structs[i].cell[:, :])
             )
 
         kink_quad = smoothed_kink_structs[0].copy()
@@ -4655,8 +4721,11 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
         bulk = bulk[mask]
         bulk.set_cell(cell)
 
+        # Dislocated cell includes the plastic distortion of the glide structures
+        distortion = np.eye(3) + glide_structs[0].info.get("plastic_distortion", np.zeros((3, 3)))
+
         kink_quad = kink_quad[mask]
-        kink_quad.set_cell(cell, scale_atoms=False)
+        kink_quad.set_cell(cell @ distortion.T, scale_atoms=False)
 
         return bulk, kink_quad
 
@@ -4704,17 +4773,20 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
         bulk = bulk[mask]
         bulk.set_cell(cell, scale_atoms=False)
 
+        # Dislocated cell includes the plastic distortion of the glide structures
+        distortion = np.eye(3) + base_quad1.info["plastic_distortion"]
+
         kink_struct1 = kink_struct1[mask]
-        kink_struct1.set_cell(cell, scale_atoms=False)
+        kink_struct1.set_cell(cell @ distortion.T, scale_atoms=False)
 
         kink_struct2 = kink_struct2[mask]
-        kink_struct2.set_cell(cell, scale_atoms=False)
+        kink_struct2.set_cell(cell @ distortion.T, scale_atoms=False)
 
         if smooth_width is None:
             smooth_width = 0.5 * self.unit_cell.cell[2, 2]
 
         # Smooth displacements across the periodic boundary
-        kink = self._smooth_kink_displacements(kink_struct1, kink_struct2, bulk, smooth_width, base_bulk.cell[:, :])
+        kink = self._smooth_kink_displacements(kink_struct1, kink_struct2, bulk, smooth_width, base_quad1.cell[:, :])
         return bulk, kink
 
     def build_kink_quadrupole(self, kink_map=None, layer_decimal_precision=3, smooth_width=None,

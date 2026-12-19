@@ -4,6 +4,20 @@ Change log
 Unreleased
 ----------
 
+- BUG: `Quadrupole.build_quadrupole` returned a bulk cell that was not a lattice cell (atoms
+  too close at the cell faces) whenever the rhomboid needed an odd number of unit cells along
+  the glide direction: odd `glide_separation` for fcc and diamond, and `BCCEdge100Dislocation`
+  (including the default `glide_separation=4`), which received a shift meant only for bcc
+  screw and mixed dislocations. The rhomboid is now sheared by half a unit cell vector
+  exactly when needed, for every dislocation (#352).
+- BUG: `Quadrupole.build_quadrupole` displacement field is now periodic, and the dislocated
+  cell accommodates the slip of the dipoles (Cai et al., Philos. Mag. 83, 539 (2003)): the
+  spurious linear term of the image sum is removed, and the structure and its cell are
+  mapped by the plastic distortion of the dipoles, stored in
+  `disloc.info["plastic_distortion"]` (new argument `plastic_distortion`). Before, the cell
+  carried GPa shear stresses that drove the cores together, and fixed-cell relaxation
+  annihilated them. Cells are now right-handed. Glide images and kink structures share the
+  cell of their first structure (#351).
 - BUG: `BroydenCorrector.refresh` with no B yet and a sparse surrogate Jacobian stored the bare
   sparse matrix, which the bordered solves cannot use; it now starts a `LowRankJacobian` with
   the corrector's new `max_rank` (`trace_s_curve` passes `TraceSettings.max_rank`). A refresh
