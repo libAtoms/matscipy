@@ -29,8 +29,40 @@
 #include <array>
 #include <vector>
 
-#include "neighbours.h"
 #include "tools.h"
+
+/*
+ * Construct seed array that points to start of rows of a neighbour list
+ * sorted by its first index
+ */
+static void
+first_neighbours(int n, int nn, npy_int *i_n, npy_int *seed)
+{
+    int k;
+
+    for (k = 0; k < n; k++) {
+        seed[k] = -1;
+    }
+
+    if (nn == 0) {
+        seed[n] = 0;
+        return;
+    }
+
+    seed[i_n[0]] = 0;
+
+    for (k = 1; k < nn; k++) {
+        if (i_n[k] != i_n[k-1]) {
+            int l;
+            for (l = i_n[k-1]+1; l <= i_n[k]; l++) {
+                seed[l] = k;
+            }
+        }
+    }
+    for (k = i_n[nn-1]+1; k <= n; k++) {
+        seed[k] = nn;
+    }
+}
 
 const int MAX_WALKER = 4096;
 
@@ -122,9 +154,9 @@ py_distances_on_graph(PyObject *self, PyObject *args)
         return NULL;
 
     /* Make sure our arrays are contiguous */
-    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_i) return NULL;
-    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_j) return NULL;
 
     /* Check array shapes. */
@@ -407,13 +439,13 @@ py_find_sp_rings(PyObject *self, PyObject *args)
         return NULL;
 
     /* Make sure our arrays are contiguous */
-    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_i) return NULL;
-    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_j) return NULL;
     py_r = PyArray_FROMANY(py_r, NPY_DOUBLE, 2, 2, NPY_ARRAY_C_CONTIGUOUS);
     if (!py_r) return NULL;
-    py_dist = PyArray_FROMANY(py_dist, NPY_INT, 2, 2, NPY_ARRAY_C_CONTIGUOUS);
+    py_dist = PyArray_FROMANY(py_dist, NPY_INT, 2, 2, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_dist) return NULL;
 
     /* Check array shapes. */

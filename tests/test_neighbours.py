@@ -574,5 +574,99 @@ class TestNeighbourhood(matscipytest.MatSciPyTestCase):
         pass
 
 
+
+def _brute_force_pairs(positions, cutoff, cell=None, pbc=(False, False, False)):
+    """Directed pairs (i, j, shift) within cutoff, by enumerating images"""
+    positions = np.asarray(positions)
+    shifts = [np.zeros(3, dtype=int)]
+    if any(pbc):
+        ranges = [range(-2, 3) if p else range(1) for p in pbc]
+        shifts = [np.array([r[k] for r, k in zip(ranges, idx)])
+                  for idx in np.ndindex(*(len(r) for r in ranges))]
+    pairs = set()
+    for s in shifts:
+        offset = s @ cell if cell is not None else np.zeros(3)
+        d = np.linalg.norm(positions[None, :, :] + offset - positions[:, None, :], axis=-1)
+        for i, j in zip(*np.nonzero(d < cutoff)):
+            if i != j or s.any():
+                pairs.add((int(i), int(j), tuple(int(x) for x in s)))
+    return pairs
+
+
+def _pairs(i, j, S=None):
+    if S is None:
+        S = np.zeros((len(i), 3), dtype=int)
+    return set(zip(i.tolist(), j.tolist(), map(tuple, S.tolist())))
+
+
+@pytest.mark.parametrize("tilt", [0, 1e-12])
+def test_planar_molecule_without_cell(tilt):
+    """Planar molecules, also planar only up to round-off, need no cell (#348)"""
+    benzene = molecule("C6H6")
+    benzene.rotate(tilt, "x")
+    benzene.rotate(tilt, "y")
+    i, j = neighbour_list("ij", positions=benzene.positions, cutoff=3.0)
+    assert _pairs(i, j) == _brute_force_pairs(benzene.positions, 3.0)
+    assert len(i) == 78
+
+
+def test_single_atom_without_cell():
+    i, j = neighbour_list("ij", positions=np.zeros((1, 3)), cutoff=3.0)
+    assert len(i) == 0 and len(j) == 0
+
+
+def test_far_from_origin_without_cell():
+    """The binning cell follows the atoms, wherever they are"""
+    water = molecule("H2O")
+    water.positions += 1000.0
+    i, j = neighbour_list("ij", water, 2.0)
+    assert _pairs(i, j) == _brute_force_pairs(water.positions, 2.0)
+
+
+def test_zero_cell_vector_non_periodic():
+    """Zero cell vectors are allowed along non-periodic directions (#7, #348)"""
+    slab = bulk("Cu", "fcc", a=3.6, cubic=True) * (2, 2, 2)
+    slab.positions += [0.3, -0.2, 5.0]
+    cell = slab.cell.array.copy()
+    cell[2] = 0.0
+    i, j, S = neighbour_list("ijS", positions=slab.positions, cell=cell,
+                             pbc=[True, True, False], cutoff=3.0)
+    assert _pairs(i, j, S) == _brute_force_pairs(slab.positions, 3.0, cell, (True, True, False))
+
+    with pytest.raises(ValueError):
+        neighbour_list("ij", positions=slab.positions, cell=cell,
+                       pbc=[True, True, True], cutoff=3.0)
+
+
+def test_cutoff_matrix_requires_matching_numbers():
+    """A per-type cutoff matrix must be indexable by the atomic numbers (#6)"""
+    a = bulk("Si", cubic=True)
+    with pytest.raises(ValueError):
+        neighbour_list("ij", a, np.full((2, 2), 3.0))
+
+
+def test_defaultdict_cutoff():
+    """A defaultdict cutoff stands for its default as a global cutoff"""
+    from collections import defaultdict
+    a = bulk("Si", cubic=True)
+    i, j = neighbour_list("ij", a, defaultdict(lambda: 2.5))
+    i_ref, j_ref = neighbour_list("ij", a, 2.5)
+    np.testing.assert_array_equal(i, i_ref)
+    np.testing.assert_array_equal(j, j_ref)
+
+
+def test_molecular_triplets_sorted():
+    """Triplets of a molecular neighbourhood are sorted by their first pair,
+    and jk_t points to bond (j, k)"""
+    neigh = TestNeighbourhood.molecule
+    atoms = TestNeighbourhood.atoms
+    i_p, j_p = neigh.get_pairs(atoms, "ij")
+    ij_t, ik_t, jk_t = neigh.get_triplets(atoms, "ijk")
+    assert np.all(np.diff(ij_t) >= 0)
+    np.testing.assert_array_equal(i_p[ij_t], i_p[ik_t])
+    np.testing.assert_array_equal(i_p[jk_t], j_p[ij_t])
+    np.testing.assert_array_equal(j_p[jk_t], j_p[ik_t])
+
+
 if __name__ == "__main__":
     unittest.main()

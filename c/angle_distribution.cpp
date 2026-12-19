@@ -77,7 +77,7 @@ py_angle_distribution(PyObject *self, PyObject *args)
   npy_int *h = (npy_int*)PyArray_DATA((PyArrayObject *) h_arr);
   npy_int *tmp = (npy_int*)PyArray_DATA((PyArrayObject *) tmp_arr);
 
-  npy_int last_i = i[0], i_start = 0;
+  npy_int last_i = npairs > 0 ? i[0] : 0, i_start = 0;
   memset(tmp, 0, nbins*sizeof(npy_int));
   int nangle = 1, p;
   double cutoff_sq = cutoff*cutoff;
@@ -97,7 +97,7 @@ py_angle_distribution(PyObject *self, PyObject *args)
 
     if (cutoff < 0.0 || n < cutoff_sq) {
       int p2;
-      for (p2 = i_start; i[p2] == last_i; p2++) {
+      for (p2 = i_start; p2 < npairs && i[p2] == last_i; p2++) {
         if (p2 != p) {
           double n2 = r[3*p2]*r[3*p2] + r[3*p2+1]*r[3*p2+1] + r[3*p2+2]*r[3*p2+2];
           if (cutoff < 0.0 || n2 < cutoff_sq) {

@@ -4,6 +4,24 @@ Change log
 Unreleased
 ----------
 
+- MAINT: the neighbour list is now computed by
+  [matscipy-neighbours](https://github.com/libAtoms/matscipy-neighbours), a new dependency;
+  matscipy's own C implementation is removed. `matscipy.neighbours.neighbour_list` keeps its
+  signature and wraps `matscipy_neighbours.neighbour_list`; `first_neighbours`,
+  `get_jump_indicies` and `triplet_list` also come from matscipy-neighbours. For GPU neighbour
+  lists, use `matscipy_neighbours` directly.
+  **Behaviour changes:** indices and shifts are int64 (were int32);
+  `matscipy._matscipy.neighbour_list`, `first_neighbours`, `triplet_list` and
+  `get_jump_indicies` (the C entry points) are gone; `first_neighbours` raises on an index
+  array that is not sorted, where it returned wrong offsets.
+  Planar and single-atom configurations without a cell, and zero cell vectors along
+  non-periodic directions, now work (#7, #348); a per-type cutoff matrix that the atomic
+  numbers cannot index raises (#6). matscipy-neighbours runs in parallel with OpenMP: set
+  `OMP_NUM_THREADS` when running several processes per node (e.g. `pytest -n`), or the
+  threads oversubscribe the cores.
+- BUG: `MolecularNeighbourhood.get_triplets` returned triplets not sorted by their first
+  pair, so the triplet offsets of the many-body calculator (`first_neighbours(nb_pairs, ij_t)`)
+  were wrong for molecular neighbourhoods; they are now sorted.
 - BUG: `BroydenCorrector.refresh` with no B yet and a sparse surrogate Jacobian stored the bare
   sparse matrix, which the bordered solves cannot use; it now starts a `LowRankJacobian` with
   the corrector's new `max_rank` (`trace_s_curve` passes `TraceSettings.max_rank`). A refresh
