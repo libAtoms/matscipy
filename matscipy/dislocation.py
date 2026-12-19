@@ -4154,7 +4154,7 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
 
 
     def periodic_displacements(self, positions, v1, v2, core_positions, disp_tol=1e-3, max_neighs=15,
-                               verbose="periodic", **kwargs):
+                               verbose="periodic", n_converge=None, **kwargs):
         """
         Calculate the stroh displacements for the periodic structure defined by 2D lattice vectors v1 & v2
         given the core positions.
@@ -4176,6 +4176,10 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
             "periodic" (default) : Prints status of the periodic displacement convergence
             True : Also prints status of self-consistent solutions for each dislocation
                     (i.e. verbose=True for CubicCrystalDislocation.displacements())
+        n_converge: int or None
+            If given, only the first n_converge positions are used to judge convergence;
+            the displacements at the remaining positions are summed over the same cells
+            but may converge more slowly. Default (None) uses all positions.
         **kwargs
             Other keyword arguments fed to self.displacements() (e.g. method="adsl")
         returns
@@ -4240,7 +4244,7 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
                         verbose=disloc_verbose, **kwargs)
 
             displacements += disp_update
-            max_disp_change = np.max(np.linalg.norm(disp_update, axis=-1))
+            max_disp_change = np.max(np.linalg.norm(disp_update[:n_converge], axis=-1))
 
             if periodic_verbose:
                 print(f"Periodic displacement iteration {neigh_idx} -> max(|dr|) = {np.round(max_disp_change, 4)}")
@@ -4427,14 +4431,17 @@ class CubicCrystalDislocationQuadrupole(CubicCrystalDissociatedDislocation):
         # The image sum of the dipoles is conditionally convergent, leaving a spurious term
         # linear in position, so that u(r + a) != u(r) (Cai et al., Philos. Mag. 83, 539 (2003)).
         # Measure the jump of the field across the cell on a subset of atoms, in the same
-        # sum as the displacements themselves, and remove the linear term
+        # sum as the displacements themselves, and remove the linear term.
+        # The shifted sample points lie a cell away from the centre of the image sum, so the
+        # sum converges more slowly there: judge convergence on the atoms only, and take the
+        # jump from the median over the sample, which tolerates the small residual
         natoms = len(pos)
         sample_idx = np.unique(np.linspace(0, natoms - 1, min(natoms, 64)).astype(int))
         sample = pos[sample_idx]
         nsample = len(sample)
         points = np.concatenate([pos, sample + new_cell[0, :], sample + new_cell[1, :]])
         all_disps = self.periodic_displacements(points, new_cell[0, :], new_cell[1, :], core_positions,
-                                                verbose=verbose, **kwargs)
+                                                verbose=verbose, n_converge=natoms, **kwargs)
         disps = all_disps[:natoms]
         sample_disps = disps[sample_idx]
         jumps = np.array([
