@@ -14,6 +14,8 @@ Unreleased
   `matscipy._matscipy.neighbour_list`, `first_neighbours`, `triplet_list` and
   `get_jump_indicies` (the C entry points) are gone; `first_neighbours` raises on an index
   array that is not sorted, where it returned wrong offsets.
+  `matscipy.rings.distances_on_graph` and `find_sp_rings` are Python functions; the C
+  routines in `matscipy.ffi` now take the seed array of `first_neighbours` as an argument.
   Planar and single-atom configurations without a cell, and zero cell vectors along
   non-periodic directions, now work (#7, #348); a per-type cutoff matrix that the atomic
   numbers cannot index raises (#6). matscipy-neighbours runs in parallel with OpenMP: set

@@ -32,36 +32,25 @@
 #include "tools.h"
 
 /*
- * Construct seed array that points to start of rows of a neighbour list
- * sorted by its first index
+ * Copy the seed array (row starts of the neighbour list, as computed by
+ * matscipy_neighbours.first_neighbours) of a graph with nat vertices
  */
-static void
-first_neighbours(int n, int nn, npy_int *i_n, npy_int *seed)
+static bool
+seed_from_array(PyObject *py_seed, int nat, std::vector<npy_int> &seed)
 {
-    int k;
-
-    for (k = 0; k < n; k++) {
-        seed[k] = -1;
+    PyObject *arr = PyArray_FROMANY(py_seed, NPY_INT, 1, 1,
+                                    NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
+    if (!arr) return false;
+    if (PyArray_DIM((PyArrayObject *) arr, 0) < nat+1) {
+        PyErr_SetString(PyExc_ValueError, "Seed array must have length of at "
+                                          "least the number of atoms plus one.");
+        Py_DECREF(arr);
+        return false;
     }
-
-    if (nn == 0) {
-        seed[n] = 0;
-        return;
-    }
-
-    seed[i_n[0]] = 0;
-
-    for (k = 1; k < nn; k++) {
-        if (i_n[k] != i_n[k-1]) {
-            int l;
-            for (l = i_n[k-1]+1; l <= i_n[k]; l++) {
-                seed[l] = k;
-            }
-        }
-    }
-    for (k = i_n[nn-1]+1; k <= n; k++) {
-        seed[k] = nn;
-    }
+    npy_int *data = (npy_int *) PyArray_DATA((PyArrayObject *) arr);
+    seed.assign(data, data+nat+1);
+    Py_DECREF(arr);
+    return true;
 }
 
 const int MAX_WALKER = 4096;
@@ -148,9 +137,9 @@ distances_on_graph(int nat, const std::vector<npy_int> &seed, int *neighbours, i
 extern "C" PyObject *
 py_distances_on_graph(PyObject *self, PyObject *args)
 {
-    PyObject *py_i, *py_j;
+    PyObject *py_i, *py_j, *py_seed;
 
-    if (!PyArg_ParseTuple(args, "OO", &py_i, &py_j))
+    if (!PyArg_ParseTuple(args, "OOO", &py_i, &py_j, &py_seed))
         return NULL;
 
     /* Make sure our arrays are contiguous */
@@ -170,9 +159,9 @@ py_distances_on_graph(PyObject *self, PyObject *args)
     npy_int *i = (npy_int *) PyArray_DATA((PyArrayObject *) py_i);
     int nat = *std::max_element(i, i+nneigh)+1;
 
-    /* Construct seed array */
-    std::vector<npy_int>seed(nat+1);
-    first_neighbours(nat, nneigh, i, seed.data());
+    /* Seed array */
+    std::vector<npy_int> seed;
+    if (!seed_from_array(py_seed, nat, seed)) return NULL;
 
     npy_intp dims[2];
     dims[0] = nat;
@@ -431,11 +420,11 @@ find_sp_ring_vertices(int nat, const std::vector<npy_int> &seed, int neighbours_
 extern "C" PyObject *
 py_find_sp_rings(PyObject *self, PyObject *args)
 {
-    PyObject *py_i, *py_j, *py_r, *py_dist;
+    PyObject *py_i, *py_j, *py_r, *py_dist, *py_seed;
     npy_int maxlength = -1;
 
-    if (!PyArg_ParseTuple(args, "OOOO|i", &py_i, &py_j, &py_r, &py_dist,
-                          &maxlength))
+    if (!PyArg_ParseTuple(args, "OOOOO|i", &py_i, &py_j, &py_r, &py_dist,
+                          &py_seed, &maxlength))
         return NULL;
 
     /* Make sure our arrays are contiguous */
@@ -484,9 +473,9 @@ py_find_sp_rings(PyObject *self, PyObject *args)
         return NULL;
     }
 
-    /* Construct seed array */
-    std::vector<npy_int> seed(nat+1);
-    first_neighbours(nat, nneigh, i, seed.data());
+    /* Seed array */
+    std::vector<npy_int> seed;
+    if (!seed_from_array(py_seed, nat, seed)) return NULL;
 
     std::vector<npy_int> ringstat;
     if (!find_sp_ring_vertices(nat, seed, nneigh, (int *) PyArray_DATA((PyArrayObject *) py_j),

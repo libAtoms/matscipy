@@ -23,10 +23,44 @@ import itertools
 
 import numpy as np
 
-from matscipy.neighbours import neighbour_list
-from .ffi import distances_on_graph, find_sp_rings
+from matscipy.neighbours import first_neighbours, neighbour_list
+from . import ffi
 
 ###
+
+
+def _seed(i):
+    """Row starts of a neighbour list sorted by its first index i"""
+    i = np.asarray(i)
+    return first_neighbours(int(i.max()) + 1, i)
+
+
+def distances_on_graph(i, j):
+    """
+    Shortest-path distances between all vertices of the graph given by
+    a neighbour list i, j (sorted by i).
+
+    Returns
+    -------
+    dist : array
+        nat x nat array of distances, in number of edges.
+    """
+    return ffi.distances_on_graph(i, j, _seed(i))
+
+
+def find_sp_rings(i, j, r, d, maxlength=-1):
+    """
+    Count shortest-path rings of the graph given by a neighbour list
+    i, j (sorted by i) with distance vectors r, and graph distances d
+    from distances_on_graph.
+
+    Returns
+    -------
+    ringstat : array
+        Number of shortest-path rings of each length.
+    """
+    return ffi.find_sp_rings(i, j, r, d, _seed(i), maxlength)
+
 
 def ring_statistics(a, cutoff, maxlength=-1):
     """
