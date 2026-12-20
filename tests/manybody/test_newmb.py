@@ -342,18 +342,27 @@ potentials = {
     ),
 }
 
-# TODO fix molecule tests
-for test_name in potentials:
-    if "~molecule" in test_name:
-        potentials[test_name] =\
-            pytest.param(
-                potentials[test_name],
-                marks=pytest.mark.xfail(reason="Molecules do not work"))
+# TODO fix molecule potentials with an angle term: on the unrattled structure
+# their forces are wrong (atoms that should be equivalent are not), and their
+# Hessian and elastic constants are wrong also when rattled. Molecule
+# potentials without an angle term pass.
+molecule_angle_potentials = {
+    "Harmonic(Pair+Angle)~molecule",
+    "ZeroPair+HarmonicAngle~molecule",
+    "SimpleAngle~molecule",
+}
+fails_rattled = {"test_hessian", "test_elastic_constants"}
+passes_unrattled = {"test_dynamical_matrix"}
 
 
-@pytest.fixture(params=potentials.values(), ids=potentials.keys())
-def potential(request):
+@pytest.fixture(params=potentials.keys())
+def potential_name(request):
     return request.param
+
+
+@pytest.fixture
+def potential(potential_name):
+    return potentials[potential_name]
 
 
 # @pytest.fixture(params=[5.3, 5.431])
@@ -368,7 +377,13 @@ def rattle(request):
 
 
 @pytest.fixture(params=[diamond])
-def configuration(distance, rattle, potential, request):
+def configuration(distance, rattle, potential_name, potential, request):
+    test = request.node.originalname
+    if potential_name in molecule_angle_potentials and (
+            test in fails_rattled
+            or (rattle == 0 and test not in passes_unrattled)):
+        request.applymarker(pytest.mark.xfail(
+            reason="Molecule potentials with an angle term do not work"))
     atoms = request.param(distance, rattle)
     atoms.symbols[0:2] = 'C'  # making a heterogeneous system
     atoms.calc = Manybody(*potential)
