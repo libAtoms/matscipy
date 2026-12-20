@@ -18,9 +18,11 @@ Unreleased
   routines in `matscipy.ffi` now take the seed array of `first_neighbours` as an argument.
   Planar and single-atom configurations without a cell, and zero cell vectors along
   non-periodic directions, now work (#7, #348); a per-type cutoff matrix that the atomic
-  numbers cannot index raises (#6). matscipy-neighbours runs in parallel with OpenMP: set
-  `OMP_NUM_THREADS` when running several processes per node (e.g. `pytest -n`), or the
-  threads oversubscribe the cores.
+  numbers cannot index raises (#6). matscipy-neighbours runs systems of 512 atoms or more
+  in parallel with OpenMP; when running several processes per node (e.g. `pytest -n`),
+  `OMP_NUM_THREADS=1` is still fastest. It needs matscipy-neighbours 1.1.1, which no
+  longer hangs in a process forked after a parallel search (e.g. `multiprocessing` and
+  PyTorch `DataLoader` workers).
 - BUG: `MolecularNeighbourhood.get_triplets` returned triplets not sorted by their first
   pair, so the triplet offsets of the many-body calculator (`first_neighbours(nb_pairs, ij_t)`)
   were wrong for molecular neighbourhoods; they are now sorted.
