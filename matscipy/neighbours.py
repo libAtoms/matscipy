@@ -315,14 +315,26 @@ class MolecularNeighbourhood(Neighbourhood):
             self.complete_connectivity(
                 typeoffset=-(np.max(molecules.angles["type"]) + 1))
 
+            triplets = self.triplet_list
+            triplet_types = self.connectivity["angles"]["type"]
+
             # Double angles connectivity after completing bonds
             if not self.double_cutoff:
                 self.connectivity["angles"] = \
                     self.double_connectivity(molecules.angles)
-
-                # not doing anything to triplet list
+                triplets = np.vstack([triplets, triplets[:, (1, 0, 2)]])
+                triplet_types = np.concatenate([triplet_types] * 2)
         else:
             self.triplet_list = np.zeros([0, 3], dtype=np.int32)
+            triplets = self.triplet_list
+            triplet_types = np.zeros(0, dtype=np.int32)
+
+        # Sort by first pair, as for a cutoff neighbourhood: users of the
+        # triplet list (e.g. first_neighbours(nb_pairs, ij_t)) rely on it.
+        # Types are sorted along, so each triplet keeps its angle's type.
+        idx = self.lexsort(triplets)
+        self._triplets = triplets[idx]
+        self._triplet_types = triplet_types[idx]
 
     @property
     def pair_type(self):
@@ -332,12 +344,7 @@ class MolecularNeighbourhood(Neighbourhood):
     @property
     def triplet_type(self):
         """Map atom types to triplet types."""
-        def tp(ti_p, tj_p, tk_p):
-            types = self.connectivity["angles"]["type"]
-            if self.double_cutoff:
-                return np.concatenate([types] * 2)
-            return types
-        return tp
+        return lambda ti_p, tj_p, tk_p: self._triplet_types
 
     @staticmethod
     def double_connectivity(connectivity: np.ndarray) -> np.ndarray:
@@ -356,10 +363,14 @@ class MolecularNeighbourhood(Neighbourhood):
         """Add angles to pair connectivity."""
         bonds, angles = self.connectivity["bonds"], self.connectivity["angles"]
 
+        # Pairs ij, ik and jk of each angle. Triplets refer to these three.
         permutations = list(
             it.combinations(range(angles["atoms"].shape[1]), 2))
+        nb_triplet_pairs = len(permutations)
 
-        # permutations = [(1, 2)]
+        # Also add the reversed pairs ji, ki and kj, so that every pair of
+        # a given type has its reverse (the Hessian relies on this)
+        permutations += [p[::-1] for p in permutations]
         e = len(permutations)
         n, nn = len(bonds), e * len(angles)
 
@@ -388,13 +399,12 @@ class MolecularNeighbourhood(Neighbourhood):
         #   - apply reverse unique operatation
         #   - take only appended values
         #   - reshape
-        #   - re-sort so that ij_t is sorted
+        # The triplet list stays in the order of the angles, so that it
+        # matches the angle types; it is sorted in `molecules`
         r_idx = np.zeros_like(idx, dtype=np.int32)
         r_idx[idx] = np.arange(len(idx))  # revert sort
-        self.triplet_list = r_idx[indices_r][n:].reshape(e, -1).T
-
-        idx = Neighbourhood.lexsort(self.triplet_list)  # sort ij_t
-        self.triplet_list = self.triplet_list[idx]
+        self.triplet_list = \
+            r_idx[indices_r][n:].reshape(e, -1).T[:, :nb_triplet_pairs]
 
     def get_pairs(self, atoms: ase.Atoms, quantities: str, cutoff=None):
         """Return pairs and quantities from connectivities."""
@@ -419,11 +429,7 @@ class MolecularNeighbourhood(Neighbourhood):
 
         # Need to reorder connectivity for distances
         bonds = self.connectivity["bonds"]["atoms"]
-        double_triplets = np.vstack([self.triplet_list,
-                                     self.triplet_list[:, (1, 0, 2)]])
-        # Sort by first pair, as for a cutoff neighbourhood: users of the
-        # triplet list (e.g. first_neighbours(nb_pairs, ij_t)) rely on it
-        double_triplets = double_triplets[self.lexsort(double_triplets)]
+        double_triplets = self._triplets
 
         # Returning triplet references in bonds list
         connectivity = double_triplets.copy()
