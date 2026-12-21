@@ -795,8 +795,8 @@ class CubicCrystalCrack:
             One entry per emission system, with the keys 'plane' (normal, as
             given), 'burgers' (as given, with the sign for the emitting
             slip sense), 'side' ('upper' or 'lower'), 'theta' and 'phi' (in
-            radians). The list is empty if no slip plane contains the crack
-            front.
+            radians). The list is empty if no slip plane other than the crack
+            plane contains the crack front.
         """
         if isinstance(slip_systems, str):
             if slip_systems.lower() != 'fcc':
@@ -868,8 +868,21 @@ class CubicCrystalCrack:
             raise ValueError(f"method must be 'aniso' or 'iso', not {method!r}")
         systems = self.emission_systems(slip_systems, tol=tol)
         if not systems:
-            raise ValueError('No slip plane contains the crack front '
-                             f'{self.crack_front}, so no dislocation can be emitted')
+            if isinstance(slip_systems, str):
+                slip_systems = fcc_slip_systems()
+            y, z = self.crack_surface, self.crack_front
+            normals = [np.asarray(n) / np.linalg.norm(n) for n, _ in slip_systems]
+            normals = [n for n in normals if abs(np.dot(n, z)) <= tol]
+            if not normals:
+                reason = 'no slip plane contains the crack front'
+            elif all(np.linalg.norm(np.cross(n, y)) < tol for n in normals):
+                reason = ('the only slip plane that contains the crack front is the '
+                          'crack plane, which has no shear stress under mode I loading')
+            else:
+                reason = ('no Burgers vector on the slip planes that contain the crack '
+                          'front has a component along the mode I shear')
+            raise ValueError(f'No dislocation can be emitted: {reason} '
+                             f'(crack surface {y}, crack front {z})')
         for s in systems:
             if method == 'aniso':
                 # emission on a lower half-line (theta < 0) gives a negative

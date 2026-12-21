@@ -356,12 +356,25 @@ class TestEmissionSystems(unittest.TestCase):
         """No {111} plane contains [001]."""
         crack = self.crack([1, 1, 0], [0, 0, 1])
         self.assertEqual(crack.emission_systems(), [])
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'no slip plane contains the crack front'):
             crack.k1e_emission(1.0)
         with self.assertRaises(ValueError):
             crack.emission_systems('bcc')
         with self.assertRaises(ValueError):
             self.crack([1, 1, 1], [-1, 1, 0]).k1e_emission(1.0, method='foo')
+
+    def test_only_crack_plane_contains_front(self):
+        """[11-2] lies in (111) only, which is the crack plane."""
+        crack = self.crack([1, 1, 1], [1, 1, -2])
+        self.assertEqual(crack.emission_systems(), [])
+        with self.assertRaisesRegex(ValueError, 'is the crack plane'):
+            crack.k1e_emission(1.0)
+
+    def test_no_burgers_vector_along_shear(self):
+        """A pure screw Burgers vector is not driven by mode I loading."""
+        crack = self.crack([1, 1, 1], [-1, 1, 0])
+        with self.assertRaisesRegex(ValueError, 'no Burgers vector'):
+            crack.k1e_emission(1.0, slip_systems=[([1, 1, -1], [[-1, 1, 0], [1, -1, 0]])])
 
 
 if __name__ == '__main__':
