@@ -26,6 +26,11 @@ Unreleased
 - BUG: `MolecularNeighbourhood.get_triplets` returned triplets not sorted by their first
   pair, so the triplet offsets of the many-body calculator (`first_neighbours(nb_pairs, ij_t)`)
   were wrong for molecular neighbourhoods; they are now sorted.
+- BUG: the many-body calculator with `MolecularNeighbourhood` and an angle potential gave a
+  wrong Hessian (and so wrong dynamical matrices and elastic constants): the Hessian's
+  neighbourhood counted every angle twice, and the angle-derived pairs lacked their reverse
+  pairs. With more than one angle type, angles were also given the wrong types (wrong
+  energies and forces), because the triplets were sorted without their types.
 - BUG: `BroydenCorrector.refresh` with no B yet and a sparse surrogate Jacobian stored the bare
   sparse matrix, which the bordered solves cannot use; it now starts a `LowRankJacobian` with
   the corrector's new `max_rank` (`trace_s_curve` passes `TraceSettings.max_rank`). A refresh
