@@ -86,6 +86,11 @@ jobs:
 
       - name: pytest
         continue-on-error: ${{ matrix.ase-version == 'dev' }}
+        env:
+          # pytest-xdist runs one worker per core; OpenMP threads in each worker
+          # (matscipy-neighbours, for systems of 512 atoms or more) would compete
+          # for the cores
+          OMP_NUM_THREADS: 1
         run: |
           source ../venv/bin/activate
           cd tests

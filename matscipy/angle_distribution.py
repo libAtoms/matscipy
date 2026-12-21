@@ -46,5 +46,6 @@ def angle_distribution(i, j, dr, nbins, *args):
     -------
 
     """
-    return ffi.angle_distribution(np.asarray(i), np.asarray(j),
+    return ffi.angle_distribution(np.asarray(i, dtype=np.int32),
+                                  np.asarray(j, dtype=np.int32),
                                   np.asarray(dr), nbins, *args)

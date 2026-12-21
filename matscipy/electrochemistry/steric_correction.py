@@ -140,7 +140,7 @@ import numpy as np
 import scipy.optimize
 import scipy.spatial.distance
 
-from matscipy import ffi
+from matscipy.neighbours import neighbour_list
 
 
 # https://stackoverflow.com/questions/21377020/python-how-to-do-lazy-debug-logging
@@ -698,22 +698,16 @@ def neigh_list_based_target_function(x, r=1.0, constraints=None, Dij=None):
     cell = np.diag(box[1, :] - box[0, :])
 
     # get all pairs within their allowed minimum distance
-    # parameters are
-    # _matscipy.neighbour_list(quantities, cell_origin, cell,
-    #                          np.linalg.inv(cell.T), pbc, positions,
-    #                          cutoff, numbers)
-    # If thhe parameter 'cutoff' is a per-atom value, then it must be a
-    # diameter, not a radius (as wrongly stated within the function's
-    # docstring)
-    i, j, dxijnorm, dxijvec = ffi.neighbour_list(
+    # The cutoff is a per-type matrix and all points have type 1,
+    # i.e. the pair cutoff is 2 * Ri[1, 1]
+    i, j, dxijnorm, dxijvec = neighbour_list(
         "ijdD",
-        cell_origin,
-        cell,
-        np.linalg.inv(cell.T),
-        [0, 0, 0],
-        x,
-        2.0 * Ri,
-        np.ones(len(x), dtype=np.int32),
+        positions=x,
+        cell=cell,
+        cell_origin=cell_origin,
+        pbc=[False, False, False],
+        cutoff=2.0 * Ri,
+        numbers=np.ones(len(x), dtype=np.int32),
     )
     # i, j are coordinate point indices, dxijnorm is pairwise distance,
     #   dxvijvec is distance vector
@@ -742,7 +736,7 @@ def neigh_list_based_target_function(x, r=1.0, constraints=None, Dij=None):
 
     # 4*si sj ((r_i'+r_j)^2-||xi-xj||^2)^2)*(xik'-xjk')*(kdi'j-kdi'i)
     # (N x 1) column vector (a1 ... aN) * (N x dim) matrix ((d11,))
-    # Other than the formula above implicates, _matscipy.neighbour_list
+    # Other than the formula above implicates, neighbour_list
     # returns the distance vector dxijvec = xj-xi (pointing from i to j),
     # thus positive sign in gradient below:
     gradij = 4 * np.atleast_2d(sqdiff).T * dxijvec  # let's hope for proper broadcasting

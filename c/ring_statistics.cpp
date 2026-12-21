@@ -29,8 +29,29 @@
 #include <array>
 #include <vector>
 
-#include "neighbours.h"
 #include "tools.h"
+
+/*
+ * Copy the seed array (row starts of the neighbour list, as computed by
+ * matscipy_neighbours.first_neighbours) of a graph with nat vertices
+ */
+static bool
+seed_from_array(PyObject *py_seed, int nat, std::vector<npy_int> &seed)
+{
+    PyObject *arr = PyArray_FROMANY(py_seed, NPY_INT, 1, 1,
+                                    NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
+    if (!arr) return false;
+    if (PyArray_DIM((PyArrayObject *) arr, 0) < nat+1) {
+        PyErr_SetString(PyExc_ValueError, "Seed array must have length of at "
+                                          "least the number of atoms plus one.");
+        Py_DECREF(arr);
+        return false;
+    }
+    npy_int *data = (npy_int *) PyArray_DATA((PyArrayObject *) arr);
+    seed.assign(data, data+nat+1);
+    Py_DECREF(arr);
+    return true;
+}
 
 const int MAX_WALKER = 4096;
 
@@ -116,15 +137,15 @@ distances_on_graph(int nat, const std::vector<npy_int> &seed, int *neighbours, i
 extern "C" PyObject *
 py_distances_on_graph(PyObject *self, PyObject *args)
 {
-    PyObject *py_i, *py_j;
+    PyObject *py_i, *py_j, *py_seed;
 
-    if (!PyArg_ParseTuple(args, "OO", &py_i, &py_j))
+    if (!PyArg_ParseTuple(args, "OOO", &py_i, &py_j, &py_seed))
         return NULL;
 
     /* Make sure our arrays are contiguous */
-    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_i) return NULL;
-    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_j) return NULL;
 
     /* Check array shapes. */
@@ -138,9 +159,9 @@ py_distances_on_graph(PyObject *self, PyObject *args)
     npy_int *i = (npy_int *) PyArray_DATA((PyArrayObject *) py_i);
     int nat = *std::max_element(i, i+nneigh)+1;
 
-    /* Construct seed array */
-    std::vector<npy_int>seed(nat+1);
-    first_neighbours(nat, nneigh, i, seed.data());
+    /* Seed array */
+    std::vector<npy_int> seed;
+    if (!seed_from_array(py_seed, nat, seed)) return NULL;
 
     npy_intp dims[2];
     dims[0] = nat;
@@ -399,21 +420,21 @@ find_sp_ring_vertices(int nat, const std::vector<npy_int> &seed, int neighbours_
 extern "C" PyObject *
 py_find_sp_rings(PyObject *self, PyObject *args)
 {
-    PyObject *py_i, *py_j, *py_r, *py_dist;
+    PyObject *py_i, *py_j, *py_r, *py_dist, *py_seed;
     npy_int maxlength = -1;
 
-    if (!PyArg_ParseTuple(args, "OOOO|i", &py_i, &py_j, &py_r, &py_dist,
-                          &maxlength))
+    if (!PyArg_ParseTuple(args, "OOOOO|i", &py_i, &py_j, &py_r, &py_dist,
+                          &py_seed, &maxlength))
         return NULL;
 
     /* Make sure our arrays are contiguous */
-    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_i = PyArray_FROMANY(py_i, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_i) return NULL;
-    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS);
+    py_j = PyArray_FROMANY(py_j, NPY_INT, 1, 1, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_j) return NULL;
     py_r = PyArray_FROMANY(py_r, NPY_DOUBLE, 2, 2, NPY_ARRAY_C_CONTIGUOUS);
     if (!py_r) return NULL;
-    py_dist = PyArray_FROMANY(py_dist, NPY_INT, 2, 2, NPY_ARRAY_C_CONTIGUOUS);
+    py_dist = PyArray_FROMANY(py_dist, NPY_INT, 2, 2, NPY_ARRAY_C_CONTIGUOUS | NPY_ARRAY_FORCECAST);
     if (!py_dist) return NULL;
 
     /* Check array shapes. */
@@ -452,9 +473,9 @@ py_find_sp_rings(PyObject *self, PyObject *args)
         return NULL;
     }
 
-    /* Construct seed array */
-    std::vector<npy_int> seed(nat+1);
-    first_neighbours(nat, nneigh, i, seed.data());
+    /* Seed array */
+    std::vector<npy_int> seed;
+    if (!seed_from_array(py_seed, nat, seed)) return NULL;
 
     std::vector<npy_int> ringstat;
     if (!find_sp_ring_vertices(nat, seed, nneigh, (int *) PyArray_DATA((PyArrayObject *) py_j),

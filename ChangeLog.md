@@ -4,6 +4,33 @@ Change log
 Unreleased
 ----------
 
+- MAINT: the neighbour list is now computed by
+  [matscipy-neighbours](https://github.com/libAtoms/matscipy-neighbours), a new dependency;
+  matscipy's own C implementation is removed. `matscipy.neighbours.neighbour_list` keeps its
+  signature and wraps `matscipy_neighbours.neighbour_list`; `first_neighbours`,
+  `get_jump_indicies` and `triplet_list` also come from matscipy-neighbours. For GPU neighbour
+  lists, use `matscipy_neighbours` directly.
+  **Behaviour changes:** indices and shifts are int64 (were int32);
+  `matscipy._matscipy.neighbour_list`, `first_neighbours`, `triplet_list` and
+  `get_jump_indicies` (the C entry points) are gone; `first_neighbours` raises on an index
+  array that is not sorted, where it returned wrong offsets.
+  `matscipy.rings.distances_on_graph` and `find_sp_rings` are Python functions; the C
+  routines in `matscipy.ffi` now take the seed array of `first_neighbours` as an argument.
+  Planar and single-atom configurations without a cell, and zero cell vectors along
+  non-periodic directions, now work (#7, #348); a per-type cutoff matrix that the atomic
+  numbers cannot index raises (#6). matscipy-neighbours runs systems of 512 atoms or more
+  in parallel with OpenMP; when running several processes per node (e.g. `pytest -n`),
+  `OMP_NUM_THREADS=1` is still fastest. It needs matscipy-neighbours 1.1.1, which no
+  longer hangs in a process forked after a parallel search (e.g. `multiprocessing` and
+  PyTorch `DataLoader` workers).
+- BUG: `MolecularNeighbourhood.get_triplets` returned triplets not sorted by their first
+  pair, so the triplet offsets of the many-body calculator (`first_neighbours(nb_pairs, ij_t)`)
+  were wrong for molecular neighbourhoods; they are now sorted.
+- BUG: the many-body calculator with `MolecularNeighbourhood` and an angle potential gave a
+  wrong Hessian (and so wrong dynamical matrices and elastic constants): the Hessian's
+  neighbourhood counted every angle twice, and the angle-derived pairs lacked their reverse
+  pairs. With more than one angle type, angles were also given the wrong types (wrong
+  energies and forces), because the triplets were sorted without their types.
 - BUG: `CubicCrystalCrack` warns when the crack front is not normal to an elastic mirror
   plane (e.g. <112> or <111> fronts in a cubic crystal; <100> and <110> fronts are fine).
   The near-tip fields of Sih, Paris and Irwin (`RectilinearAnisotropicCrack`) assume that

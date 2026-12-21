@@ -27,7 +27,7 @@ import of symbols from the extension.
 Example usage:
 --------------
 
->>> from .ffi import first_neighbours  # imports a function from extension
+>>> from .ffi import find_sp_rings  # imports a function from extension
 >>> from . import ffi   # import as module
 
 """

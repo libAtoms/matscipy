@@ -32,11 +32,10 @@ from copy import deepcopy
 
 import numpy as np
 import ase
-from ase.data import atomic_numbers
 from ase.geometry import find_mic
 
-from . import ffi
-from .ffi import first_neighbours, get_jump_indicies
+import matscipy_neighbours as _neighbours
+from matscipy_neighbours import first_neighbours, get_jump_indicies
 from .molecules import Molecules
 
 
@@ -316,14 +315,26 @@ class MolecularNeighbourhood(Neighbourhood):
             self.complete_connectivity(
                 typeoffset=-(np.max(molecules.angles["type"]) + 1))
 
+            triplets = self.triplet_list
+            triplet_types = self.connectivity["angles"]["type"]
+
             # Double angles connectivity after completing bonds
             if not self.double_cutoff:
                 self.connectivity["angles"] = \
                     self.double_connectivity(molecules.angles)
-
-                # not doing anything to triplet list
+                triplets = np.vstack([triplets, triplets[:, (1, 0, 2)]])
+                triplet_types = np.concatenate([triplet_types] * 2)
         else:
             self.triplet_list = np.zeros([0, 3], dtype=np.int32)
+            triplets = self.triplet_list
+            triplet_types = np.zeros(0, dtype=np.int32)
+
+        # Sort by first pair, as for a cutoff neighbourhood: users of the
+        # triplet list (e.g. first_neighbours(nb_pairs, ij_t)) rely on it.
+        # Types are sorted along, so each triplet keeps its angle's type.
+        idx = self.lexsort(triplets)
+        self._triplets = triplets[idx]
+        self._triplet_types = triplet_types[idx]
 
     @property
     def pair_type(self):
@@ -333,12 +344,7 @@ class MolecularNeighbourhood(Neighbourhood):
     @property
     def triplet_type(self):
         """Map atom types to triplet types."""
-        def tp(ti_p, tj_p, tk_p):
-            types = self.connectivity["angles"]["type"]
-            if self.double_cutoff:
-                return np.concatenate([types] * 2)
-            return types
-        return tp
+        return lambda ti_p, tj_p, tk_p: self._triplet_types
 
     @staticmethod
     def double_connectivity(connectivity: np.ndarray) -> np.ndarray:
@@ -357,10 +363,14 @@ class MolecularNeighbourhood(Neighbourhood):
         """Add angles to pair connectivity."""
         bonds, angles = self.connectivity["bonds"], self.connectivity["angles"]
 
+        # Pairs ij, ik and jk of each angle. Triplets refer to these three.
         permutations = list(
             it.combinations(range(angles["atoms"].shape[1]), 2))
+        nb_triplet_pairs = len(permutations)
 
-        # permutations = [(1, 2)]
+        # Also add the reversed pairs ji, ki and kj, so that every pair of
+        # a given type has its reverse (the Hessian relies on this)
+        permutations += [p[::-1] for p in permutations]
         e = len(permutations)
         n, nn = len(bonds), e * len(angles)
 
@@ -389,13 +399,12 @@ class MolecularNeighbourhood(Neighbourhood):
         #   - apply reverse unique operatation
         #   - take only appended values
         #   - reshape
-        #   - re-sort so that ij_t is sorted
+        # The triplet list stays in the order of the angles, so that it
+        # matches the angle types; it is sorted in `molecules`
         r_idx = np.zeros_like(idx, dtype=np.int32)
         r_idx[idx] = np.arange(len(idx))  # revert sort
-        self.triplet_list = r_idx[indices_r][n:].reshape(e, -1).T
-
-        idx = Neighbourhood.lexsort(self.triplet_list)  # sort ij_t
-        self.triplet_list = self.triplet_list[idx]
+        self.triplet_list = \
+            r_idx[indices_r][n:].reshape(e, -1).T[:, :nb_triplet_pairs]
 
     def get_pairs(self, atoms: ase.Atoms, quantities: str, cutoff=None):
         """Return pairs and quantities from connectivities."""
@@ -420,8 +429,7 @@ class MolecularNeighbourhood(Neighbourhood):
 
         # Need to reorder connectivity for distances
         bonds = self.connectivity["bonds"]["atoms"]
-        double_triplets = np.vstack([self.triplet_list,
-                                     self.triplet_list[:, (1, 0, 2)]])
+        double_triplets = self._triplets
 
         # Returning triplet references in bonds list
         connectivity = double_triplets.copy()
@@ -528,8 +536,16 @@ def neighbour_list(quantities,
     """
     Compute a neighbor list for an atomic configuration. Atoms outside periodic
     boundaries are mapped into the box. Atoms outside nonperiodic boundaries
-    are included in the neighbor list but the complexity of neighbor list search
-    for those can become n^2.
+    are included in the neighbor list.
+
+    This is a thin wrapper around :func:`matscipy_neighbours.neighbour_list`
+    from the `matscipy-neighbours <https://github.com/libAtoms/matscipy-neighbours>`_
+    package, which also provides a GPU backend. Indices and shifts are
+    returned as int64.
+
+    Cell vectors of length zero along non-periodic directions are allowed, as
+    is no cell at all for a non-periodic configuration: the neighbour search
+    then bins the atoms in a cell spanning them.
 
     The neighbor list is sorted by first atom index 'i', but not by second
     atom index 'j'.
@@ -651,81 +667,12 @@ def neighbour_list(quantities,
 
     if cutoff is None:
         raise ValueError('Please provide a value for the cutoff radius.')
-
-    if atoms is None:
-        if positions is None:
-            raise ValueError('You provided neither an ASE Atoms object nor '
-                             'a positions array.')
-        if cell is None:
-            # Shrink wrapped cell
-            rmin = np.min(positions, axis=0)
-            rmax = np.max(positions, axis=0)
-            cell_origin = rmin
-            cell = np.diag(rmax - rmin)
-        if cell_origin is None:
-            cell_origin = np.zeros(3)
-        if pbc is None:
-            pbc = np.zeros(3, dtype=bool)
-        if numbers is None:
-            numbers = np.ones(len(positions), dtype=np.int32)
-    else:
-        if positions is not None:
-            raise ValueError(
-                'You cannot provide an ASE Atoms object and '
-                'individual position atomic positions at the same '
-                'time.')
-        positions = atoms.positions
-        if cell_origin is not None:
-            raise ValueError('You cannot provide an ASE Atoms object and '
-                             'a cell origin at the same time.')
-        cell_origin = np.zeros(3)
-        if cell is not None:
-            raise ValueError('You cannot provide an ASE Atoms object and '
-                             'cell vectors at the same time.')
-        cell = atoms.cell
-        if pbc is not None:
-            raise ValueError('You cannot provide an ASE Atoms object and '
-                             'separate periodicity information at the same '
-                             'time.')
-        pbc = atoms.pbc
-        if numbers is not None:
-            raise ValueError('You cannot provide an ASE Atoms object and '
-                             'separate atomic numbers at the same time.')
-        numbers = atoms.numbers.astype(np.int32)
-
     if isinstance(cutoff, defaultdict):
-        _cutoff = cutoff.default_factory()
-
-    elif isinstance(cutoff, dict):
-        maxel = np.max(numbers)
-        _cutoff = np.zeros([maxel + 1, maxel + 1], dtype=float)
-        for (el1, el2), c in cutoff.items():
-            try:
-                el1 = atomic_numbers[el1]
-            except:
-                pass
-            try:
-                el2 = atomic_numbers[el2]
-            except:
-                pass
-            if el1 < maxel + 1 and el2 < maxel + 1:
-                _cutoff[el1, el2] = c
-                _cutoff[el2, el1] = c
-    else:
-        _cutoff = cutoff
-
-    if np.ndim(_cutoff) == 0:
-        # the C extension only recognises a Python float as a global cutoff
-        _cutoff = float(_cutoff)
-
-    try:
-        return ffi.neighbour_list(quantities, cell_origin, cell,
-                                  np.linalg.inv(cell.T), pbc, positions,
-                                  _cutoff, numbers)
-    except ValueError as e:
-        if str(e) == "object of too small depth for desired array":
-            raise TypeError(f"cutoff of invalid type {type(_cutoff)}")
-        raise e
+        # A defaultdict stands for the global cutoff given by its default
+        cutoff = cutoff.default_factory()
+    return _neighbours.neighbour_list(quantities, atoms, cutoff,
+                                      positions=positions, cell=cell, pbc=pbc,
+                                      numbers=numbers, cell_origin=cell_origin)
 
 
 def triplet_list(first_neighbours,
@@ -768,9 +715,9 @@ def triplet_list(first_neighbours,
 
     """
     if not (abs_dr_p is None or cutoff is None):
-        res = ffi.triplet_list(first_neighbours, abs_dr_p, cutoff)
+        res = _neighbours.triplet_list(first_neighbours, abs_dr_p, cutoff)
     else:
-        res = ffi.triplet_list(first_neighbours)
+        res = _neighbours.triplet_list(first_neighbours)
     # TODO: should be wrapped in c and be independet of i_n
     # and j_n as of j_n is sorted; related issue #50
     # add some tests!!!

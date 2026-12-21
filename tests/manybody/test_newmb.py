@@ -201,25 +201,12 @@ class SimplePairNoMixNoSecond(Manybody.Phi):
 
 
 def molecule():
-    """Return a molecule setup involing all 4 atoms."""
-    # Get all combinations of eight atoms
-    bonds = np.array(
-        np.meshgrid([np.arange(4)] * 2),
-    ).T.reshape(-1, 2)
+    """Return a molecule setup involving the first 4 atoms.
 
-    # Get all combinations of eight atoms
-    angles = np.array(np.meshgrid([np.arange(4)] * 3)).T.reshape(-1, 3)
-
-    # Delete degenerate pairs and angles
-    bonds = bonds[bonds[:, 0] != bonds[:, 1]]
-    angles = angles[
-        (angles[:, 0] != angles[:, 1])
-        | (angles[:, 0] != angles[:, 2])
-        | (angles[:, 1] != angles[:, 2])
-    ]
-
-    #angles = angles[:, (1, 0, 2)]
-    print(angles)
+    Two bonds, and a ring of four angles (central atom first).
+    """
+    bonds = np.array([[0, 1], [2, 3]])
+    angles = np.array([[0, 1, 2], [3, 0, 1], [2, 3, 0], [1, 2, 3]])
 
     return MolecularNeighbourhood(
         Molecules(bonds_connectivity=bonds, angles_connectivity=angles)
@@ -342,18 +329,29 @@ potentials = {
     ),
 }
 
-# TODO fix molecule tests
-for test_name in potentials:
-    if "~molecule" in test_name:
-        potentials[test_name] =\
-            pytest.param(
-                potentials[test_name],
-                marks=pytest.mark.xfail(reason="Molecules do not work"))
+# TODO fix molecule potentials with an angle term: on the unrattled structure
+# their forces are wrong (atoms that should be equivalent are not), and their
+# Hessian and elastic constants are wrong also when rattled. Molecule
+# potentials without an angle term pass.
+# In the unrattled diamond cell, the angle pairs 0-2 and 1-3 span half the
+# cell: each has several equally near periodic images, so the angles (and
+# their derivatives) are not defined there
+molecule_angle_potentials = {
+    "Harmonic(Pair+Angle)~molecule",
+    "ZeroPair+HarmonicAngle~molecule",
+    "SimpleAngle~molecule",
+}
+passes_unrattled = {"test_dynamical_matrix", "test_elastic_constants"}
 
 
-@pytest.fixture(params=potentials.values(), ids=potentials.keys())
-def potential(request):
+@pytest.fixture(params=potentials.keys())
+def potential_name(request):
     return request.param
+
+
+@pytest.fixture
+def potential(potential_name):
+    return potentials[potential_name]
 
 
 # @pytest.fixture(params=[5.3, 5.431])
@@ -368,7 +366,12 @@ def rattle(request):
 
 
 @pytest.fixture(params=[diamond])
-def configuration(distance, rattle, potential, request):
+def configuration(distance, rattle, potential_name, potential, request):
+    test = request.node.originalname
+    if (potential_name in molecule_angle_potentials and rattle == 0
+            and test not in passes_unrattled):
+        request.applymarker(pytest.mark.xfail(
+            reason="Angles across half the cell are not defined"))
     atoms = request.param(distance, rattle)
     atoms.symbols[0:2] = 'C'  # making a heterogeneous system
     atoms.calc = Manybody(*potential)

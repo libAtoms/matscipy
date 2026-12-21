@@ -18,7 +18,6 @@ module = python.extension_module(
     [  # List of sources
         'angle_distribution.cpp',
         'islands.cpp',
-        'neighbours.c',
         'ring_statistics.cpp',
         'tools.c',
         'matscipymodule.c'

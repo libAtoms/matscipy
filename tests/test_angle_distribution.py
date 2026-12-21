@@ -75,6 +75,23 @@ class TestAngleDistribution(matscipytest.MatSciPyTestCase):
         #                                  ^ 90 degrees
 
 
+    def test_no_read_past_last_pair(self):
+        """Memory after the pair arrays must not be read as more pairs"""
+        a = ase.Atoms('CCC', positions=[[0.5, 0.5, 0.5], [0.5, 0.5, 1.0],
+                                       [0.5, 1.0, 1.0]],
+                      cell=[2, 2, 2], pbc=True)
+        i, j, dr = neighbour_list("ijD", a, 0.6)
+        n = len(i)
+        # Views into larger buffers whose elements past the end look like
+        # more pairs of the last atom, within the cutoff
+        i_buffer = np.full(n + 4, i[-1], dtype=np.int32)
+        i_buffer[:n] = i
+        dr_buffer = np.tile([0.1, 0.2, 0.0], (n + 4, 1))
+        dr_buffer[:n] = dr
+        hist = angle_distribution(i_buffer[:n], j, dr_buffer[:n], 20, 0.6)
+        self.assertArrayAlmostEqual(hist, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                           2, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+
     def test_single_angle_reversed_order(self):
         a = ase.Atoms('CCC', positions=[[0.5, 0.5, 0.5], [0.5, 1.0, 1.0],
                                        [0.5, 0.5, 1.0]],

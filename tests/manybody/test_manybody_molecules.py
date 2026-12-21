@@ -118,7 +118,6 @@ def test_harmonic_bond(co2, molecule):
     nt.assert_allclose(h, h_ref, atol=1e-4)
 
 
-@pytest.mark.xfail(reason="Hessian not properly implemented")
 def test_harmonic_angle(co2, molecule):
     kt, theta0 = 1, np.pi / 4
     calc = Manybody({1: ZeroPair()}, {1: HarmonicAngle(kt, theta0)}, molecule)
@@ -157,3 +156,52 @@ def test_harmonic_angle(co2, molecule):
     # print(f"{calc.get_block_sparse_hessian(co2)[0]}")
     # print(f"{h.todense()}\n\n{h_ref.todense()}")
     nt.assert_allclose(h.todense(), h_ref.todense(), atol=1e-5)
+
+
+@pytest.fixture
+def chain():
+    """Five atoms in a chain: neighbouring angles share a bond."""
+    positions = np.array([
+        [0, 0, 0],
+        [1.0, 0.1, 0],
+        [1.6, 1.0, 0.2],
+        [2.7, 1.1, 0.9],
+        [3.1, 2.2, 1.0],
+    ])
+    positions += np.random.default_rng(1).normal(0, 0.05, positions.shape)
+    return Atoms("C5", positions=positions, cell=[20, 20, 20], pbc=False)
+
+
+@pytest.mark.parametrize("angles_types", [[1, 2, 1], [1, 1, 2], [2, 1, 1]])
+def test_angle_types(chain, angles_types):
+    """Each angle gets its own type, and the Hessian matches."""
+    bonds = [[0, 1], [1, 2], [2, 3], [3, 4]]
+    bonds_types = [1, 2, 1, 2]
+    angles = [[1, 0, 2], [2, 1, 3], [3, 2, 4]]  # central atom first
+    pair = {1: (1, 1), 2: (3, 1.3)}
+    angle = {1: (1, np.pi / 2), 2: (5, 2.0)}
+
+    chain.calc = Manybody(
+        {t: HarmonicPair(*p) for t, p in pair.items()},
+        {t: HarmonicAngle(*p) for t, p in angle.items()},
+        MolecularNeighbourhood(Molecules(
+            bonds_connectivity=bonds, bonds_types=bonds_types,
+            angles_connectivity=angles, angles_types=angles_types)),
+    )
+
+    epot_ref = 0
+    for (i, j), t in zip(bonds, bonds_types):
+        k, r0 = pair[t]
+        epot_ref += 0.5 * k * (chain.get_distance(i, j) - r0)**2
+    for (j, i, k), t in zip(angles, angles_types):
+        kt, theta0 = angle[t]
+        epot_ref += 0.5 * kt * (np.radians(chain.get_angle(i, j, k))
+                                - theta0)**2
+    nt.assert_allclose(chain.get_potential_energy(), epot_ref, rtol=1e-12)
+
+    nt.assert_allclose(chain.get_forces(), numerical_forces(chain, d=1e-6),
+                       rtol=1e-6, atol=1e-8)
+
+    h = chain.calc.get_property('hessian', chain)
+    h_ref = numerical_hessian(chain, d=1e-6)
+    nt.assert_allclose(h.toarray(), h_ref.toarray(), atol=1e-6)
