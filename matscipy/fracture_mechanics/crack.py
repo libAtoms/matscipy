@@ -462,7 +462,10 @@ class RectilinearAnisotropicCrack:
 
         Parameters
         ----------
-        surface_energy: surface energy of the crack plane
+        surface_energy: surface energy of the slip plane ({111} in fcc), which
+            sets the energy of the surface step left by the dislocation. It
+            equals the surface energy used in :meth:`k1g` only if the crack
+            plane is also a {111} plane.
         max_gamma: the unstable stacking fault energy of the dislocation slip system.
         """
 
