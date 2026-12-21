@@ -4,6 +4,13 @@ Change log
 Unreleased
 ----------
 
+- BUG: `CubicCrystalCrack` warns when the crack front is not normal to an elastic mirror
+  plane (e.g. <112> or <111> fronts in a cubic crystal; <100> and <110> fronts are fine).
+  The near-tip fields of Sih, Paris and Irwin (`RectilinearAnisotropicCrack`) assume that
+  in-plane and out-of-plane deformation decouple; otherwise u_z is missing and the in-plane
+  fields and the K-G relation are approximate (for Cu, G at a given K is 2-12% too high).
+  New `out_of_plane_coupling` measures the coupling from the crack-frame elastic constants
+  (#357).
 - BUG: thin-strip energy release rate. `strain_to_G` / `G_to_strain` use the plane-strain
   modulus E / (1 - nu^2), which assumes sigma_xx = 0; far ahead of a thin-strip crack the strip
   is in uniaxial strain (eps_xx = eps_zz = 0), so G = M strain^2 h / 2 with M = C'_yyyy, the
