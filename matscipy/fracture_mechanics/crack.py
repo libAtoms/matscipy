@@ -118,11 +118,43 @@ def barnett_lothe_L(C, n_omega=64):
     return L / n_omega
 
 
+def out_of_plane_coupling(C):
+    """
+    Largest elastic constant that couples in-plane (x, y) and out-of-plane
+    (z) deformation, relative to the largest elastic constant.
+
+    The in-plane crack solution of Sih, Paris and Irwin
+    (:class:`RectilinearAnisotropicCrack`) is exact only when this vanishes,
+    i.e. when the x-y plane normal to the crack front is an elastic mirror
+    plane. For cubic crystals this holds for <100> and <110> crack fronts,
+    whatever the crack plane.
+
+    Parameters
+    ----------
+    C : array_like
+        6x6 elastic constants (Voigt notation) in the crack frame, with the
+        crack front along z.
+
+    Returns
+    -------
+    coupling : float
+        max(|C14|, |C15|, |C24|, |C25|, |C46|, |C56|) / max(|C_ij|).
+    """
+    C = np.asarray(C)
+    coupling = C[[0, 0, 1, 1, 3, 4], [3, 4, 3, 4, 5, 5]]
+    return np.abs(coupling).max() / np.abs(C).max()
+
+
 class RectilinearAnisotropicCrack:
     """
     Near field solution for a crack in a rectilinear anisotropic elastic medium.
     See:
     G. C. Sih, P. C. Paris and G. R. Irwin, Int. J. Frac. Mech. 1, 189 (1965)
+
+    The solution assumes that in-plane (x, y) and out-of-plane (z, along the
+    crack front) deformation decouple, i.e. that the x-y plane is an elastic
+    mirror plane (see :func:`out_of_plane_coupling`). Otherwise the fields,
+    and the relation between K and G, are only approximate.
     """
 
     def __init__(self):
@@ -619,6 +651,14 @@ class CubicCrystalCrack:
         and C44 (or optionally a full 6x6 elastic constant matrix C).
         The crack surface is given by crack_surface, the cracks runs
         in the plane given by crack_front.
+
+        The near-tip fields are those of :class:`RectilinearAnisotropicCrack`,
+        which are exact only when in-plane and out-of-plane deformation
+        decouple. For cubic crystals this holds for <100> and <110> crack
+        fronts. For other fronts (e.g. <112> or <111>) a warning is raised:
+        the out-of-plane displacement is missing and the in-plane fields and
+        the K-G relation are approximate (G at a given K is about 2-12% too
+        high for Cu).
         """
 
         # x (third_dir) - direction in which the crack is running
@@ -643,6 +683,14 @@ class CubicCrystalCrack:
             C6 = rotate_elastic_constants(C, A)
         else:
             C6 = rotate_cubic_elastic_constants(C11, C12, C44, A)
+
+        coupling = out_of_plane_coupling(C6)
+        if coupling > 1e-6:
+            warnings.warn(
+                'In-plane and out-of-plane deformation are coupled for this '
+                f'crack front (max |C14, C15, C24, C25, C46, C56| / max |C| = '
+                f'{coupling:.3g}): the crack-tip fields and the K-G relation '
+                'are only approximate.', stacklevel=2)
 
         self.crack = RectilinearAnisotropicCrack()
         S6 = inv(C6)

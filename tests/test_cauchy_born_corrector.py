@@ -43,6 +43,18 @@ class TestPredictCauchyBornShifts(matscipytest.MatSciPyTestCase):
         assert np.array_equal(self.cb.lattice2mask, np.array(
             [False, True, False, True, False, True, False, True], dtype=bool))
 
+    def test_eval_shift_preserves_primitive_basis_change(self):
+        unitcell = bulk("Si", "diamond", a=self.cb.a0)
+        rebased = unitcell.copy()
+        basis_change = np.array([[1, 1, 0], [0, 1, 0], [0, 0, 1]])
+        rebased.set_cell(basis_change @ unitcell.cell.array, scale_atoms=False)
+        strain = np.array([0.01, -0.01, 0.005, 0.015, -0.02, 0.01])
+
+        expected = self.cb.eval_shift(strain, unitcell)
+        actual = self.cb.eval_shift(strain, rebased)
+
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-8)
+
     def test_fit_taylor_model(self):
         self.cb.fit_taylor()
         print(self.cb.grad_f)

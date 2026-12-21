@@ -31,6 +31,13 @@ Unreleased
   neighbourhood counted every angle twice, and the angle-derived pairs lacked their reverse
   pairs. With more than one angle type, angles were also given the wrong types (wrong
   energies and forces), because the triplets were sorted without their types.
+- BUG: `CubicCrystalCrack` warns when the crack front is not normal to an elastic mirror
+  plane (e.g. <112> or <111> fronts in a cubic crystal; <100> and <110> fronts are fine).
+  The near-tip fields of Sih, Paris and Irwin (`RectilinearAnisotropicCrack`) assume that
+  in-plane and out-of-plane deformation decouple; otherwise u_z is missing and the in-plane
+  fields and the K-G relation are approximate (for Cu, G at a given K is 2-12% too high).
+  New `out_of_plane_coupling` measures the coupling from the crack-frame elastic constants
+  (#357).
 - BUG: `Quadrupole.build_quadrupole` returned a bulk cell that was not a lattice cell (atoms
   too close at the cell faces) whenever the rhomboid needed an odd number of unit cells along
   the glide direction: odd `glide_separation` for fcc and diamond, and `BCCEdge100Dislocation`

@@ -43,8 +43,10 @@
 
 import math
 import unittest
+import warnings
 
 import numpy as np
+import pytest
 try:
     from scipy.integrate import quadrature
 except ImportError:
@@ -61,6 +63,8 @@ from matscipy.neighbours import neighbour_list
 from matscipy.elasticity import measure_triclinic_elastic_constants
 from matscipy.elasticity import Voigt_6x6_to_cubic
 from matscipy.fracture_mechanics.crack import CubicCrystalCrack
+from matscipy.fracture_mechanics.crack import (barnett_lothe_L,
+                                              out_of_plane_coupling)
 from matscipy.fracture_mechanics.crack import \
     isotropic_modeI_crack_tip_displacement_field, isotropic_modeII_crack_tip_displacement_field
 from matscipy.fracture_mechanics.idealbrittlesolid import IdealBrittleSolid
@@ -477,6 +481,53 @@ class TestCubicCrystalCrack(matscipytest.MatSciPyTestCase):
                 #self.assertAlmostEqual(J_val, surface_energy, places=2)
 
 ###
+
+# Cu, GPa
+CU = (168.4, 121.4, 75.4)
+UNCOUPLED = [([1, 1, 1], [1, -1, 0]), ([1, 1, 0], [0, 0, 1]),
+             ([1, -1, 0], [1, 1, 0]), ([1, 0, 0], [0, 1, 0]),
+             ([1, 1, 2], [1, -1, 0])]
+COUPLED = [([1, 1, 1], [1, 1, -2]), ([1, -1, 0], [1, 1, -2]),
+           ([1, -1, 0], [1, 1, 1])]
+
+
+@pytest.mark.parametrize("surface, front", UNCOUPLED)
+def test_no_coupling_warning_for_100_and_110_fronts(surface, front):
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*out-of-plane deformation")
+        crack = CubicCrystalCrack(surface, front, *CU)
+    assert out_of_plane_coupling(crack.C) < 1e-12
+    # The in-plane solution is exact here: G at a given K_I agrees with the
+    # Barnett-Lothe tensor L, G = K . L^-1 K / 2 with K = (K_II, K_I, K_III)
+    K = np.array([0.0, 1.0, 0.0])
+    G_bl = 0.5 * K @ np.linalg.solve(barnett_lothe_L(crack.C), K)
+    np.testing.assert_allclose(1 / crack.k1gsqG(), G_bl, rtol=1e-8)
+
+
+@pytest.mark.parametrize("surface, front", COUPLED)
+def test_coupling_warning_for_other_fronts(surface, front):
+    with pytest.warns(UserWarning, match="out-of-plane deformation are coupled"):
+        crack = CubicCrystalCrack(surface, front, *CU)
+    assert out_of_plane_coupling(crack.C) > 0.1
+    # ... and the in-plane solution overestimates G at a given K_I (#357)
+    K = np.array([0.0, 1.0, 0.0])
+    G_bl = 0.5 * K @ np.linalg.solve(barnett_lothe_L(crack.C), K)
+    assert 1 / crack.k1gsqG() > 1.02 * G_bl
+
+
+def test_coupling_warning_for_rotated_constants():
+    """The check reads the constants in the crack frame, so Crot is covered."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        Crot = CubicCrystalCrack(*COUPLED[0], *CU).C
+    with pytest.warns(UserWarning, match="out-of-plane deformation are coupled"):
+        CubicCrystalCrack(*COUPLED[0], Crot=Crot)
+
+    Crot = CubicCrystalCrack(*UNCOUPLED[0], *CU).C
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*out-of-plane deformation")
+        CubicCrystalCrack(*UNCOUPLED[0], Crot=Crot)
+
 
 if __name__ == '__main__':
     unittest.main()
