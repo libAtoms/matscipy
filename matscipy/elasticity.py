@@ -662,12 +662,12 @@ Cij_symmetry = {
     ),
     "trigonal_high": np.array(
         [
-            [1, 7, 8, 9, 10, 0],
-            [7, 1, 8, 0, -9, 0],
+            [1, 7, 8, 9, 0, 0],
+            [7, 1, 8, -9, 0, 0],
             [8, 8, 3, 0, 0, 0],
             [9, -9, 0, 4, 0, 0],
-            [10, 0, 0, 0, 4, 0],
-            [0, 0, 0, 0, 0, 6],
+            [0, 0, 0, 0, 4, 9],
+            [0, 0, 0, 0, 9, 6],
         ]
     ),
     "trigonal_low": np.array(
@@ -748,11 +748,10 @@ strain_patterns = {
     "trigonal_high": [
         # strain pattern e3 yield C13, C23 and C33
         [np.array([0, 0, 1, 0, 0, 0]), _dec([(1, 3), (2, 3), (3, 3)])],
-        # strain pattern e1+e4 yields C11 C21 C31 and C44
-        [np.array([1, 0, 0, 1, 0, 0]), _dec([(1, 1), (2, 1), (3, 1), (4, 4)])],
-        # strain pattern e1 yields C11 C21 C31 C41 C51
-        [np.array([1, 0, 0, 0, 0, 0]), _dec([(1, 1), (2, 1), (3, 1), (4, 1), (5, 1)])],
-        # strain pattern e3+e4
+        # strain pattern e1 yields C11 C21 C31 C41; not combined with e4, since
+        # C14 would then contribute to the stresses used for C11, C21 and C44
+        [np.array([1, 0, 0, 0, 0, 0]), _dec([(1, 1), (2, 1), (3, 1), (4, 1)])],
+        # strain pattern e3+e4 yields C33 and C44
         [np.array([0, 0, 1, 1, 0, 0]), _dec([(3, 3), (4, 4)])],
     ],
     "trigonal_low": [
@@ -935,6 +934,10 @@ def fit_elastic_constants(
     symmetry : string
         Symmetry to use to determine which strain patterns are necessary.
         Default is 'triclininc', i.e. no symmetry.
+        'trigonal_high' (point groups 32, 3m and -3m) assumes the standard
+        setting with z along the three-fold axis and x along a two-fold axis
+        or normal to a mirror plane, so that C15 = 0. Use 'trigonal_low' for
+        other orientations about z.
     N_steps : int
         Number of atomic configurations to generate for each strain pattern.
         Default is 5. Absolute strain values range from -delta*N_steps/2
