@@ -46,8 +46,9 @@ import numpy as np
 
 import ase.io
 import ase.units as units
+from ase.calculators.emt import EMT
 from ase.filters import StrainFilter
-from ase.lattice.cubic import Diamond
+from ase.lattice.cubic import Diamond, FaceCenteredCubic
 from ase.optimize import FIRE
 
 try:
@@ -57,7 +58,8 @@ except ImportError:
 
 import matscipytest
 from matscipy.elasticity import (fit_elastic_constants,
-                                 measure_triclinic_elastic_constants)
+                                 measure_triclinic_elastic_constants,
+                                 rotate_elastic_constants)
 
 if quippy is not None:
     
@@ -246,6 +248,42 @@ class TestHexagonalElasticConstants(unittest.TestCase):
         C_trig, _ = fit_elastic_constants(atoms, symmetry='trigonal_high',
                                           verbose=False)
         np.testing.assert_allclose(C_hex, C_trig, rtol=1e-10)
+
+
+class TestTrigonalElasticConstants(unittest.TestCase):
+    """
+    A cubic crystal with z along [111] and x along the two-fold axis [1-10]
+    has the elastic tensor of the trigonal classes 32, 3m and -3m with a large
+    C14, and its exact form follows from rotating the cubic constants.
+    """
+
+    def setUp(self):
+        a0 = 3.5899
+        cubic = FaceCenteredCubic('Cu', latticeconstant=a0)
+        cubic.calc = EMT()
+        C_cubic, _ = fit_elastic_constants(cubic, symmetry='cubic',
+                                           delta=1e-3, verbose=False)
+        directions = np.array([[1, -1, 0], [1, 1, -2], [1, 1, 1]])
+        A = directions / np.linalg.norm(directions, axis=1)[:, np.newaxis]
+        self.C_ref = rotate_elastic_constants(C_cubic, A) / units.GPa
+
+        self.atoms = FaceCenteredCubic('Cu', directions=directions.tolist(),
+                                       latticeconstant=a0)
+        self.atoms.calc = EMT()
+
+    def test_reference_has_trigonal_form(self):
+        C = self.C_ref
+        self.assertGreater(abs(C[0, 3]), 20)
+        np.testing.assert_allclose(
+            [C[1, 3], C[4, 5], C[0, 4], C[5, 5]],
+            [-C[0, 3], C[0, 3], 0, 0.5 * (C[0, 0] - C[0, 1])], atol=1e-6)
+
+    def test_trigonal_symmetries_match_rotated_cubic(self):
+        for symmetry in ['trigonal_high', 'trigonal_low', 'triclinic']:
+            with self.subTest(symmetry=symmetry):
+                C, _ = fit_elastic_constants(self.atoms, symmetry=symmetry,
+                                             delta=1e-3, verbose=False)
+                np.testing.assert_allclose(C / units.GPa, self.C_ref, atol=0.1)
 
 
 if __name__ == '__main__':
