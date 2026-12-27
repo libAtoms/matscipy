@@ -4,6 +4,11 @@ Change log
 Unreleased
 ----------
 
+- BUG: `fit_elastic_constants(symmetry="trigonal_high")` was wrong for crystals with C14 != 0
+  (e.g. quartz, sapphire): C11, C12, C44 and C66 were each off by C14 / 2 because C14
+  contributes to the stresses of the combined e1+e4 strain, C24 = -C14 was returned as C25, and
+  C56 = C14 was missing. The e1+e4 strain pattern is no longer used, so `trigonal_high` and
+  `hexagonal` need 15 instead of 20 strained configurations by default.
 - BUG: `CubicCrystalCrack` warns when the crack front is not normal to an elastic mirror
   plane (e.g. <112> or <111> fronts in a cubic crystal; <100> and <110> fronts are fine).
   The near-tip fields of Sih, Paris and Irwin (`RectilinearAnisotropicCrack`) assume that
